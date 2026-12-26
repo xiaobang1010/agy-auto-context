@@ -1,0 +1,593 @@
+import { MESSAGES, getMessages } from './i18n.mjs';
+
+export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
+  const initialMsg = getMessages(initialLocale);
+  const safeDictJson = JSON.stringify(MESSAGES).replace(/</g, '\\u003c');
+  return `<!DOCTYPE html>
+<html lang="${initialLocale}">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>${initialMsg.productName}</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --background: #fafafa;
+    --foreground: #18181b;
+    --card: #ffffff;
+    --border: #e4e4e7;
+    --muted-foreground: #71717a;
+    --primary: #2563eb;
+    --success: #16a34a;
+    --warning: #d97706;
+    --error: #dc2626;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --background: #09090b;
+      --foreground: #f4f4f5;
+      --card: #111114;
+      --border: #242429;
+      --muted-foreground: #8e8e98;
+      --primary: #3b82f6;
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --error: #ef4444;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    min-height: 100%;
+    background: var(--background);
+    color: var(--foreground);
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: 13px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap {
+    max-width: 520px;
+    width: 100%;
+    margin: 0 auto;
+    padding: 28px 20px 40px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 0 4px;
+  }
+  .title {
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--foreground);
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--muted-foreground);
+    padding: 3px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--card);
+  }
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--success);
+    flex-shrink: 0;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+  }
+  .hero {
+    display: flex;
+    align-items: center;
+    gap: 28px;
+    padding: 24px;
+  }
+  .ring-box {
+    position: relative;
+    width: 124px;
+    height: 124px;
+    flex-shrink: 0;
+  }
+  .ring-svg {
+    display: block;
+    transform: rotate(-90deg);
+  }
+  .ring-track {
+    fill: none;
+    stroke: var(--border);
+    stroke-width: 9;
+  }
+  .ring-arc {
+    fill: none;
+    stroke: var(--primary);
+    stroke-width: 9;
+    stroke-linecap: round;
+    stroke-dasharray: 301.59;
+    stroke-dashoffset: 301.59;
+    transition: stroke-dashoffset 220ms ease, stroke 180ms ease;
+  }
+  .ring-center {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+  }
+  .ring-pct {
+    font-size: 24px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.15;
+  }
+  .ring-sub {
+    font-size: 11px;
+    color: var(--muted-foreground);
+    margin-top: 3px;
+  }
+  .metrics {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .metric-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .metric-divider {
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+  }
+  .muted { color: var(--muted-foreground); }
+  .nums { font-variant-numeric: tabular-nums; }
+  .hit-val { font-size: 15px; font-weight: 600; }
+  .savings-val { font-weight: 600; }
+  .list-card {
+    overflow: hidden;
+  }
+  .list-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--border);
+  }
+  .list-row:last-child { border-bottom: 0; }
+  .row-meta { min-width: 0; }
+  .row-title {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--foreground);
+  }
+  .row-desc {
+    font-size: 11px;
+    color: var(--muted-foreground);
+    margin-top: 2px;
+  }
+  .toggle {
+    position: relative;
+    width: 36px;
+    height: 20px;
+    border-radius: 999px;
+    background: var(--primary);
+    border: 0;
+    cursor: pointer;
+    transition: background-color 160ms ease;
+    flex-shrink: 0;
+  }
+  .toggle::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 18px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #ffffff;
+    transition: left 160ms ease;
+  }
+  .toggle[aria-checked="false"] {
+    background: var(--border);
+  }
+  .toggle[aria-checked="false"]::after {
+    left: 2px;
+  }
+  .input-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .num-input {
+    width: 68px;
+    padding: 5px 8px;
+    text-align: right;
+    font: inherit;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    color: var(--foreground);
+    background: var(--background);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+  }
+  .unit {
+    width: 30px;
+    font-size: 12px;
+    color: var(--muted-foreground);
+  }
+  .err-msg {
+    padding: 0 4px;
+    color: var(--error);
+    font-size: 12px;
+  }
+  .hidden { display: none !important; }
+  @media (max-width: 400px) {
+    .wrap { padding: 16px 12px 28px; }
+    .hero { flex-direction: column; gap: 18px; padding: 20px 16px; }
+    .metrics { width: 100%; }
+    .list-row { padding: 12px 14px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <div id="title" class="title">${initialMsg.productName}</div>
+    <span class="badge"><span id="status-dot" class="dot"></span><span id="status-text">${initialMsg.statusHot}</span></span>
+  </div>
+
+  <div class="card hero">
+    <div class="ring-box">
+      <svg class="ring-svg" viewBox="0 0 120 120" width="124" height="124" aria-hidden="true">
+        <circle class="ring-track" cx="60" cy="60" r="48"></circle>
+        <circle id="ring-arc" class="ring-arc" cx="60" cy="60" r="48"></circle>
+      </svg>
+      <div class="ring-center">
+        <span id="ring-pct" class="ring-pct nums">0%</span>
+        <span id="ring-sub" class="ring-sub nums">0K / 300K</span>
+      </div>
+    </div>
+
+    <div class="metrics">
+      <div class="metric-row">
+        <span id="lbl-hit" class="muted">${initialMsg.cacheHitRate}</span>
+        <span id="val-hit" class="hit-val nums">--</span>
+      </div>
+      <div class="metric-row">
+        <span id="lbl-idle" class="muted">${initialMsg.idleTime}</span>
+        <span id="val-idle" class="nums">0m / 45m</span>
+      </div>
+      <div id="savings-row" class="metric-row metric-divider hidden">
+        <span id="lbl-savings" class="muted">${initialMsg.totalSaved}</span>
+        <span id="val-savings" class="savings-val nums">--</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="card list-card">
+    <div class="list-row">
+      <div class="row-meta">
+        <div id="lbl-enabled" class="row-title">${initialMsg.autoContinue}</div>
+        <div id="desc-enabled" class="row-desc">${initialMsg.autoContinueDesc}</div>
+      </div>
+      <button id="btn-enabled" class="toggle" type="button" role="switch" aria-checked="true" aria-label="${initialMsg.autoContinue}"></button>
+    </div>
+
+    <div class="list-row">
+      <div class="row-meta">
+        <div id="lbl-max" class="row-title">${initialMsg.maxContext}</div>
+        <div id="desc-max" class="row-desc">${initialMsg.maxContextDesc}</div>
+      </div>
+      <span class="input-wrap">
+        <input id="in-max" class="num-input" type="number" min="100" max="2000" step="10" value="300" />
+        <span class="unit">K</span>
+      </span>
+    </div>
+
+    <div class="list-row">
+      <div class="row-meta">
+        <div id="lbl-idle-lim" class="row-title">${initialMsg.idleDuration}</div>
+        <div id="desc-idle-lim" class="row-desc">${initialMsg.idleDurationDesc}</div>
+      </div>
+      <span class="input-wrap">
+        <input id="in-idle" class="num-input" type="number" min="10" max="1440" step="5" value="45" />
+        <span id="unit-min" class="unit">${initialMsg.unitMin}</span>
+      </span>
+    </div>
+
+    <div class="list-row">
+      <div class="row-meta">
+        <div id="lbl-min" class="row-title">${initialMsg.minTrigger}</div>
+        <div id="desc-min" class="row-desc">${initialMsg.minTriggerDesc}</div>
+      </div>
+      <span class="input-wrap">
+        <input id="in-min" class="num-input" type="number" min="50" max="2000" step="10" value="100" />
+        <span class="unit">K</span>
+      </span>
+    </div>
+  </div>
+
+  <div id="cfg-err" class="err-msg hidden"></div>
+</div>
+
+<script>
+(() => {
+  const DICT = ${safeDictJson};
+  const RING_CIRCUMFERENCE = 2 * Math.PI * 48;
+  const POLL_MS = 3000;
+  const $ = (id) => document.getElementById(id);
+
+  function readHostConfig() {
+    const injected = typeof window.__ANTIGRAVITY_SIDECAR_CONFIG__ === 'object' && window.__ANTIGRAVITY_SIDECAR_CONFIG__ !== null
+      ? window.__ANTIGRAVITY_SIDECAR_CONFIG__
+      : null;
+    const rawSearch = typeof window.__ANTIGRAVITY_SIDECAR_SEARCH__ === 'string' && window.__ANTIGRAVITY_SIDECAR_SEARCH__
+      ? window.__ANTIGRAVITY_SIDECAR_SEARCH__
+      : (window.location.search || '');
+    const search = rawSearch && !rawSearch.startsWith('?') ? '?' + rawSearch : rawSearch;
+    const params = new URLSearchParams(search);
+    const token = (injected && typeof injected.token === 'string' ? injected.token : null) || params.get('token') || '';
+    const conversationId = (injected && typeof injected.conversationId === 'string' ? injected.conversationId : null) || params.get('conversationId') || '';
+    return { token, conversationId };
+  }
+
+  const host = readHostConfig();
+  let timerId = null;
+  let saveTimerId = null;
+  let activeController = null;
+  let editing = false;
+  let latestMsg = DICT.en;
+  let lastConfig = { enabled: true, hotMaxContextK: 300, coldIdleMinutes: 45, coldMinContextK: 100 };
+
+  function applyTheme(vars) {
+    if (!vars || typeof vars !== 'object') return;
+    for (const [k, v] of Object.entries(vars)) {
+      document.documentElement.style.setProperty(k, v);
+    }
+  }
+
+  window.addEventListener('message', (event) => {
+    if (event.data && event.data.type === 'theme-change' && event.data.payload && event.data.payload.cssVariables) {
+      applyTheme(event.data.payload.cssVariables);
+    }
+  });
+
+  function fmtK(tokens) {
+    const k = (Number(tokens) || 0) / 1000;
+    if (k >= 100) return Math.round(k) + 'K';
+    return k.toFixed(1) + 'K';
+  }
+
+  function applyLocale(locale) {
+    const msg = DICT[locale] || DICT.en;
+    latestMsg = msg;
+    document.title = msg.productName;
+    $('title').textContent = msg.productName;
+    $('lbl-hit').textContent = msg.cacheHitRate;
+    $('lbl-idle').textContent = msg.idleTime;
+    $('lbl-enabled').textContent = msg.autoContinue;
+    $('desc-enabled').textContent = msg.autoContinueDesc;
+    $('btn-enabled').setAttribute('aria-label', msg.autoContinue);
+    $('lbl-max').textContent = msg.maxContext;
+    $('desc-max').textContent = msg.maxContextDesc;
+    $('lbl-idle-lim').textContent = msg.idleDuration;
+    $('desc-idle-lim').textContent = msg.idleDurationDesc;
+    $('lbl-min').textContent = msg.minTrigger;
+    $('desc-min').textContent = msg.minTriggerDesc;
+    $('unit-min').textContent = msg.unitMin;
+  }
+
+  function updateStatusBadge(cfg, cur, pct) {
+    const dot = $('status-dot');
+    const txt = $('status-text');
+    if (!cfg.enabled) {
+      dot.style.background = 'var(--muted-foreground)';
+      txt.textContent = latestMsg.statusPaused;
+      return;
+    }
+    if (cur && cur.hasSession && (cur.idleMinutes || 0) >= cfg.coldIdleMinutes) {
+      dot.style.background = 'var(--warning)';
+      txt.textContent = latestMsg.statusCold;
+      return;
+    }
+    if (pct >= 90) {
+      dot.style.background = 'var(--warning)';
+      txt.textContent = latestMsg.statusNearLimit;
+      return;
+    }
+    dot.style.background = 'var(--success)';
+    txt.textContent = latestMsg.statusHot;
+  }
+
+  function renderState(data) {
+    if (!data || typeof data !== 'object') return;
+    applyLocale(data.locale || 'en');
+    const cfg = data.config || lastConfig;
+    lastConfig = cfg;
+
+    $('btn-enabled').setAttribute('aria-checked', cfg.enabled ? 'true' : 'false');
+    if (!editing) {
+      $('in-max').value = String(cfg.hotMaxContextK);
+      $('in-idle').value = String(cfg.coldIdleMinutes);
+      $('in-min').value = String(cfg.coldMinContextK);
+    }
+
+    const cur = data.current || null;
+    const maxTokens = (Number(cfg.hotMaxContextK) || 300) * 1000;
+    const arc = $('ring-arc');
+    let pct = 0;
+
+    if (cur && cur.hasSession) {
+      pct = Math.min(100, Math.round(((cur.contextTokens || 0) / maxTokens) * 100));
+      const offset = RING_CIRCUMFERENCE * (1 - pct / 100);
+      arc.style.strokeDashoffset = offset.toFixed(2);
+      arc.style.stroke = pct >= 90 ? 'var(--warning)' : 'var(--primary)';
+      $('ring-pct').textContent = pct + '%';
+      $('ring-sub').textContent = fmtK(cur.contextTokens || 0) + ' / ' + cfg.hotMaxContextK + 'K';
+      $('val-hit').textContent = typeof cur.cacheHitRate === 'number'
+        ? (cur.cacheHitRate * 100).toFixed(1) + '%'
+        : '--';
+      $('val-idle').textContent = Math.round(cur.idleMinutes || 0) + latestMsg.unitMinShort + ' / ' + cfg.coldIdleMinutes + latestMsg.unitMinShort;
+    } else {
+      arc.style.strokeDashoffset = RING_CIRCUMFERENCE.toFixed(2);
+      arc.style.stroke = 'var(--primary)';
+      $('ring-pct').textContent = '0%';
+      $('ring-sub').textContent = '0K / ' + cfg.hotMaxContextK + 'K';
+      $('val-hit').textContent = '--';
+      $('val-idle').textContent = '0' + latestMsg.unitMinShort + ' / ' + cfg.coldIdleMinutes + latestMsg.unitMinShort;
+    }
+
+    updateStatusBadge(cfg, cur, pct);
+
+    const s = data.savings;
+    const row = $('savings-row');
+    if (s && s.hasData) {
+      row.classList.remove('hidden');
+      const isSaved = s.savedTokens >= 0;
+      $('lbl-savings').textContent = isSaved ? latestMsg.totalSaved : latestMsg.totalExtra;
+      const absK = fmtK(Math.abs(s.savedTokens));
+      const absPct = Math.abs(s.savedPct).toFixed(1) + '%';
+      const valEl = $('val-savings');
+      valEl.textContent = isSaved ? (absK + ' (' + absPct + ')') : ('+' + absK + ' (+' + absPct + ')');
+      valEl.style.color = isSaved ? 'var(--success)' : 'var(--error)';
+    } else {
+      row.classList.add('hidden');
+    }
+  }
+
+  function authHeaders() {
+    const h = { 'Accept': 'application/json' };
+    if (host.token) h['X-Sidecar-Token'] = host.token;
+    return h;
+  }
+
+  function clearPoll() {
+    if (timerId !== null) {
+      clearTimeout(timerId);
+      timerId = null;
+    }
+    if (activeController) {
+      activeController.abort();
+      activeController = null;
+    }
+  }
+
+  function schedulePoll() {
+    if (document.hidden) return;
+    timerId = setTimeout(fetchState, POLL_MS);
+  }
+
+  async function fetchState() {
+    if (document.hidden) return;
+    if (activeController) activeController.abort();
+    activeController = new AbortController();
+    const q = new URLSearchParams();
+    if (host.conversationId) q.set('conversationId', host.conversationId);
+    if (navigator.language) q.set('locale', navigator.language);
+    try {
+      const res = await fetch('/api/state?' + q.toString(), {
+        method: 'GET',
+        headers: authHeaders(),
+        signal: activeController.signal,
+      });
+      if (res.ok) {
+        const data = await res.json();
+        renderState(data);
+      }
+    } catch {}
+    activeController = null;
+    schedulePoll();
+  }
+
+  async function pushConfig(patch) {
+    const errEl = $('cfg-err');
+    errEl.classList.add('hidden');
+    errEl.textContent = '';
+    try {
+      const res = await fetch('/api/config', {
+        method: 'POST',
+        headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        errEl.textContent = body.code === 'INVALID_RANGE' ? latestMsg.invalidRange : (body.error || 'Invalid value');
+        errEl.classList.remove('hidden');
+        if (lastConfig) {
+          $('in-max').value = String(lastConfig.hotMaxContextK);
+          $('in-idle').value = String(lastConfig.coldIdleMinutes);
+          $('in-min').value = String(lastConfig.coldMinContextK);
+        }
+        return;
+      }
+      editing = false;
+      clearPoll();
+      fetchState();
+    } catch {}
+  }
+
+  function scheduleNumberSave() {
+    editing = true;
+    if (saveTimerId !== null) clearTimeout(saveTimerId);
+    saveTimerId = setTimeout(() => {
+      saveTimerId = null;
+      pushConfig({
+        hotMaxContextK: Number($('in-max').value),
+        coldIdleMinutes: Number($('in-idle').value),
+        coldMinContextK: Number($('in-min').value),
+      });
+    }, 350);
+  }
+
+  $('btn-enabled').addEventListener('click', () => {
+    const next = $('btn-enabled').getAttribute('aria-checked') !== 'true';
+    $('btn-enabled').setAttribute('aria-checked', next ? 'true' : 'false');
+    pushConfig({ enabled: next });
+  });
+
+  for (const id of ['in-max', 'in-idle', 'in-min']) {
+    $(id).addEventListener('change', scheduleNumberSave);
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      clearPoll();
+    } else {
+      fetchState();
+    }
+  });
+
+  window.addEventListener('beforeunload', () => {
+    clearPoll();
+    if (saveTimerId !== null) {
+      clearTimeout(saveTimerId);
+      saveTimerId = null;
+    }
+  });
+
+  fetchState();
+})();
+</script>
+</body>
+</html>`;
+}
