@@ -4,6 +4,7 @@ export function evaluateHandoff({
   invocationNum = 0,
   lastUserInput = '',
   hasAttachment = false,
+  attachmentPaths = [],
   config,
   metrics,
   state,
@@ -24,7 +25,7 @@ export function evaluateHandoff({
   if (typeof lastUserInput === 'string' && lastUserInput.trim().startsWith('/')) {
     return { shouldHandoff: false, reason: 'slash_command' };
   }
-  if (hasAttachment) {
+  if (hasAttachment && (!Array.isArray(attachmentPaths) || attachmentPaths.length === 0)) {
     return { shouldHandoff: false, reason: 'has_attachment' };
   }
   if (state?.handoffTargets?.[conversationId] && (metrics?.plannerStepCount || 0) === 0) {

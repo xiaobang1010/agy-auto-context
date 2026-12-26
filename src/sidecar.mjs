@@ -113,6 +113,27 @@ export function deriveOldTitle(conv) {
   return summary.length > 48 ? `${summary.slice(0, 48).trim()}...` : summary;
 }
 
+function mapAttachedMediaToBackup(mediaPaths = [], assetBackup = null) {
+  if (!Array.isArray(mediaPaths) || mediaPaths.length === 0) return [];
+  const backed = Array.isArray(assetBackup?.files) ? assetBackup.files : [];
+  const out = [];
+  for (const raw of mediaPaths) {
+    const norm = String(raw || '').replace(/\\/g, '/');
+    const marker = '/.user_uploaded/';
+    const idx = norm.lastIndexOf(marker);
+    if (idx >= 0) {
+      const rel = `.user_uploaded/${norm.slice(idx + marker.length)}`;
+      const matched = backed.find((f) => f.relativePath === rel);
+      if (matched?.fullPath) {
+        out.push(matched.fullPath);
+        continue;
+      }
+    }
+    if (raw && existsSync(raw)) out.push(raw);
+  }
+  return [...new Set(out)];
+}
+
 export async function executeCompactedHandoff({
   pluginDataDir,
   lsClient,
@@ -210,7 +231,10 @@ export async function executeCompactedHandoff({
         conversationId: oldConversationId,
         chainId,
         chainPath: chainInfo.markdownPath,
+        rawTranscriptPath: assetBackup.transcriptPath,
+        rawTranscriptFullPath: assetBackup.transcriptFullPath,
         preservedAssets: chainInfo.preservedAssets,
+        entries,
         oldTitle,
         triggerType,
         contextTokens: effectiveContextTokens,
@@ -250,9 +274,12 @@ export async function executeCompactedHandoff({
     freezeConversationLedgerMetrics(pluginDataDir, oldConversationId, parsedMetrics);
   }
 
+  const attachedFiles = mapAttachedMediaToBackup(parsedMetrics?.latestUserInput?.mediaPaths || [], assetBackup);
   const prompt = buildContinuationPrompt({
     handoffPath,
     chainPath: chainInfo.markdownPath,
+    rawTranscriptPath: assetBackup.transcriptPath,
+    attachedFiles,
     oldConversationId,
     oldTitle,
     currentUserInput,

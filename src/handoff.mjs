@@ -2,12 +2,12 @@ import { classifyToolResultEntry } from './chain.mjs';
 import { resolveHandoffPath, writeTextAtomic } from './paths.mjs';
 import { extractUserText } from './transcript.mjs';
 
-const MAX_HANDOFF_CHARS = 12000;
-const MAX_FALLBACK_HANDOFF_CHARS = 6000;
-const MAX_GOALS = 10;
-const MAX_PROGRESS = 10;
-const MAX_FILES = 20;
-const DEFAULT_MAX_COMPACT_INPUT_CHARS = 160000;
+const MAX_HANDOFF_CHARS = 18000;
+const MAX_FALLBACK_HANDOFF_CHARS = 8000;
+const MAX_GOALS = 12;
+const MAX_PROGRESS = 12;
+const MAX_FILES = 25;
+const DEFAULT_MAX_COMPACT_INPUT_CHARS = 320000;
 const PATH_IN_TEXT_RE = /(?:[A-Za-z]:\\[^\s"'`<>|()[\]{}，。；：！？（）【】]+|\/(?:Users|home|workspace|var|etc|opt|tmp|srv)\/[^\s"'`<>|()[\]{}，。；：！？（）【】]+)/g;
 
 function clip(text, maxLen) {
@@ -230,11 +230,47 @@ export function buildCompactTranscriptInput({
   return out.join('\n\n').slice(0, maxChars);
 }
 
+export function collectUserRequests(entries = []) {
+  const reqs = [];
+  for (const entry of entries) {
+    if (!entry || entry.type !== 'USER_INPUT') continue;
+    const txt = clip(extractUserText(entry.content), 420);
+    if (txt) reqs.push(txt);
+  }
+  return reqs;
+}
+
+export function collectSubagents(entries = []) {
+  const list = [];
+  const seen = new Set();
+  for (const entry of entries) {
+    if (!entry || entry.type !== 'PLANNER_RESPONSE' || !Array.isArray(entry.tool_calls)) continue;
+    for (const tc of entry.tool_calls) {
+      const name = typeof tc?.name === 'string' ? tc.name.trim() : '';
+      if (!/subagent/i.test(name)) continue;
+      const args = tc.args && typeof tc.args === 'object' ? tc.args : {};
+      const typeName = typeof args.TypeName === 'string' ? args.TypeName.trim() : '';
+      const role = typeof args.Role === 'string' ? args.Role.trim() : '';
+      const prompt = typeof args.Prompt === 'string' ? clip(args.Prompt, 160) : '';
+      const label = [typeName, role].filter(Boolean).join(' / ') || name;
+      const line = prompt ? `${label}: ${prompt}` : label;
+      if (!seen.has(line)) {
+        seen.add(line);
+        list.push(line);
+      }
+    }
+  }
+  return list;
+}
+
 export function formatCompactedHandoffMarkdown({
   conversationId,
   chainId = '',
   chainPath = '',
+  rawTranscriptPath = '',
+  rawTranscriptFullPath = '',
   preservedAssets = [],
+  entries = [],
   oldTitle = '',
   triggerType = 'hot',
   contextTokens = 0,
@@ -245,7 +281,7 @@ export function formatCompactedHandoffMarkdown({
   nowIso = new Date().toISOString(),
 }) {
   const lines = [
-    '# Conversation Compaction Handoff',
+    '# Resuming from a compaction',
     '',
     '## Source',
     `- Previous Conversation ID: ${conversationId}`,
@@ -255,16 +291,43 @@ export function formatCompactedHandoffMarkdown({
     `- Generated At: ${nowIso}`,
   ];
   if (chainId) lines.push(`- Chain ID: ${chainId}`);
-  if (chainPath) lines.push(`- Unified Local History: ${chainPath}`);
-  if (Array.isArray(preservedAssets) && preservedAssets.length > 0) {
-    lines.push('- Preserved Artifacts & Uploads:');
-    for (const a of preservedAssets.slice(0, 20)) {
-      if (a?.fullPath) lines.push(`  - ${a.fullPath}`);
-    }
-  }
   lines.push('');
   lines.push(String(summaryBody || '').trim());
   lines.push('');
+
+  const userReqs = collectUserRequests(entries);
+  if (userReqs.length > 0) {
+    lines.push('# User Requests');
+    userReqs.slice(-25).forEach((r, idx) => {
+      lines.push(`${idx + 1}. ${r}`);
+    });
+    lines.push('');
+  }
+
+  if (Array.isArray(preservedAssets) && preservedAssets.length > 0) {
+    lines.push('# Preserved Artifacts & Uploads');
+    for (const a of preservedAssets.slice(0, 30)) {
+      if (a?.fullPath) lines.push(`- ${a.fullPath}`);
+    }
+    lines.push('');
+  }
+
+  const subagents = collectSubagents(entries);
+  if (subagents.length > 0) {
+    lines.push('# Subagents');
+    for (const sa of subagents.slice(0, 20)) {
+      lines.push(`- ${sa}`);
+    }
+    lines.push('');
+  }
+
+  if (rawTranscriptPath || rawTranscriptFullPath || chainPath) {
+    lines.push('# Conversation Logs');
+    if (rawTranscriptPath) lines.push(`- Compact Transcript: ${rawTranscriptPath}`);
+    if (rawTranscriptFullPath) lines.push(`- Full Verbatim Transcript: ${rawTranscriptFullPath}`);
+    if (chainPath) lines.push(`- Unified Chain History: ${chainPath}`);
+    lines.push('');
+  }
 
   const trimmedCurrent = clipMultiline(currentUserInput, 1200);
   if (trimmedCurrent) {
@@ -385,6 +448,8 @@ export function writeHandoffFile({ pluginDataDir, conversationId, markdown }) {
 export function buildContinuationPrompt({
   handoffPath,
   chainPath = '',
+  rawTranscriptPath = '',
+  attachedFiles = [],
   oldConversationId,
   oldTitle = '',
   currentUserInput = '',
@@ -393,10 +458,17 @@ export function buildContinuationPrompt({
   const userPart = String(currentUserInput || '').trim();
   const headerLines = [
     `This conversation continues previous conversation ${oldConversationId}${titlePart}.`,
-    `Read the compaction handoff summary first: ${handoffPath}`,
+    `Read the compaction summary first: ${handoffPath}`,
   ];
-  if (chainPath) {
-    headerLines.push(`Only inspect the unified local conversation history if specific verbatim details are missing from the summary: ${chainPath}`);
+  if (Array.isArray(attachedFiles) && attachedFiles.length > 0) {
+    headerLines.push(`The user attached file(s) with this message — inspect them via read_file before responding:`);
+    for (const f of attachedFiles) {
+      headerLines.push(`- ${f}`);
+    }
+  }
+  if (rawTranscriptPath || chainPath) {
+    const refs = [rawTranscriptPath, chainPath].filter(Boolean).join(' ; ');
+    headerLines.push(`Only inspect the preserved conversation logs if specific verbatim details are missing from the summary: ${refs}`);
   } else {
     headerLines.push(`Only inspect the previous conversation transcript if specific details are missing from the summary.`);
   }

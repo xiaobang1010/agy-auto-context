@@ -31,6 +31,24 @@ export function extractUserText(rawContent) {
   return rawContent.trim();
 }
 
+export function extractEntryMediaPaths(entry) {
+  if (!entry || typeof entry !== 'object') return [];
+  const paths = [];
+  if (Array.isArray(entry.media)) {
+    for (const m of entry.media) {
+      const uri = typeof m?.uri === 'string' ? m.uri.trim() : '';
+      if (uri) paths.push(uri.replace(/^file:\/{2,3}/i, ''));
+    }
+  }
+  if (Array.isArray(entry.attachments)) {
+    for (const a of entry.attachments) {
+      const uri = typeof a?.uri === 'string' ? a.uri.trim() : (typeof a?.path === 'string' ? a.path.trim() : '');
+      if (uri) paths.push(uri.replace(/^file:\/{2,3}/i, ''));
+    }
+  }
+  return [...new Set(paths)];
+}
+
 export function hasAttachmentInEntry(entry) {
   if (!entry || typeof entry !== 'object') return false;
   if (Array.isArray(entry.media) && entry.media.length > 0) return true;
@@ -118,6 +136,7 @@ export function analyzeEntries(entries, { nowMs = Date.now() } = {}) {
     latestUserInput: latestUserEntry ? {
       text: extractUserText(latestUserEntry.content),
       hasAttachment: hasAttachmentInEntry(latestUserEntry),
+      mediaPaths: extractEntryMediaPaths(latestUserEntry),
       timestampMs: parseTimestampMs(latestUserEntry),
     } : null,
   };

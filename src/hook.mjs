@@ -100,6 +100,7 @@ export async function runPreInvocationHook({
 
     const lastUserInput = typeof stdinPayload.lastUserInput === 'string' ? stdinPayload.lastUserInput : '';
     const hasAttachment = Boolean(metrics.latestUserInput?.hasAttachment);
+    const attachmentPaths = Array.isArray(metrics.latestUserInput?.mediaPaths) ? metrics.latestUserInput.mediaPaths : [];
 
     const decision = evaluateHandoff({
       conversationId,
@@ -107,6 +108,7 @@ export async function runPreInvocationHook({
       invocationNum,
       lastUserInput,
       hasAttachment,
+      attachmentPaths,
       config,
       metrics,
       state,

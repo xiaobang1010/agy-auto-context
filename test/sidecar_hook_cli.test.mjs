@@ -173,7 +173,11 @@ test('sidecar: enforces dual-token auth, SafeContentFrame HTML, locale sync, and
     assert.equal(handoffData.newTitle, 'DarwinADE 桌面壳（续）');
     assert.equal(handoffData.summaryMode, 'llm:gemini-4-neon-high');
     assert.equal(existsSync(handoffData.chainPath), true);
-    assert.ok(readFileSync(handoffData.handoffPath, 'utf-8').includes('Refactor layout components cleanly'));
+    const handoffText = readFileSync(handoffData.handoffPath, 'utf-8');
+    assert.ok(handoffText.includes('# Resuming from a compaction'));
+    assert.ok(handoffText.includes('# User Requests'));
+    assert.ok(handoffText.includes('# Conversation Logs'));
+    assert.ok(handoffText.includes('Refactor layout components cleanly'));
     assert.equal(createCalls.length, 2);
     assert.equal(createCalls[0].projectId, undefined);
     assert.equal(createCalls[0].model, 'gemini-4-neon-high');

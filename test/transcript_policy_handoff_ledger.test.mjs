@@ -140,6 +140,21 @@ test('policy: evaluates isolation guards, hot/cold thresholds, and cold stay-in-
     'has_attachment',
   );
 
+  const resolvableImgHot = evaluateHandoff({
+    conversationId: convId,
+    rootConversationId: convId,
+    invocationNum: 0,
+    lastUserInput: 'check this image',
+    hasAttachment: true,
+    attachmentPaths: ['C:/brain/conv/.user_uploaded/shot.png'],
+    config: DEFAULT_CONFIG,
+    metrics: { plannerStepCount: 3, contextTokens: 350000, lastAssistantTimestampMs: fiveMinAgo },
+    state: emptyState,
+    nowMs: baseNow,
+  });
+  assert.equal(resolvableImgHot.shouldHandoff, true);
+  assert.equal(resolvableImgHot.triggerType, 'hot');
+
   assert.equal(
     evaluateHandoff({
       conversationId: convId,
@@ -414,6 +429,7 @@ test('chain and compactor: stitches multi-hop segments and always deletes epheme
     assert.equal(existsSync(join(backed.assetsDir, '.user_uploaded', 'shot.png')), true);
     assert.equal(existsSync(join(backed.assetsDir, 'scratch', 'note.txt')), true);
     assert.equal(existsSync(join(backed.assetsDir, '.system_generated')), false);
+    assert.equal(existsSync(backed.transcriptPath), true);
 
     const deletedHelpers = [];
     let createdPayload = null;

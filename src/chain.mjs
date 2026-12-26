@@ -107,7 +107,7 @@ export function backupConversationAssets({
   const brainDir = resolveConversationBrainDir({ conversationId, env });
   const targetDir = resolveChainAssetsDir(pluginDataDir, chainId, conversationId);
   if (!brainDir || !targetDir) {
-    return { assetsDir: targetDir || '', files: [] };
+    return { assetsDir: targetDir || '', files: [], logsDir: '', transcriptPath: '', transcriptFullPath: '' };
   }
 
   let copiedAny = false;
@@ -122,12 +122,38 @@ export function backupConversationAssets({
     } catch {}
   }
 
-  if (!copiedAny && !existsSync(targetDir)) {
-    return { assetsDir: targetDir, files: [] };
+  const rawLogsDir = join(brainDir, '.system_generated', 'logs');
+  const backupLogsDir = join(targetDir, 'logs');
+  let transcriptPath = '';
+  let transcriptFullPath = '';
+  if (existsSync(rawLogsDir)) {
+    for (const logName of ['transcript.jsonl', 'transcript_full.jsonl']) {
+      const src = join(rawLogsDir, logName);
+      if (!existsSync(src)) continue;
+      const dst = join(backupLogsDir, logName);
+      try {
+        ensureDir(backupLogsDir);
+        cpSync(src, dst, { force: true });
+        copiedAny = true;
+        if (logName === 'transcript.jsonl') transcriptPath = dst;
+        if (logName === 'transcript_full.jsonl') transcriptFullPath = dst;
+      } catch {}
+    }
   }
+
+  if (!copiedAny && !existsSync(targetDir)) {
+    return { assetsDir: targetDir, files: [], logsDir: '', transcriptPath: '', transcriptFullPath: '' };
+  }
+
+  const allFiles = collectFilesRecursive(targetDir).filter(
+    (f) => !f.relativePath.startsWith('logs/'),
+  );
   return {
     assetsDir: targetDir,
-    files: collectFilesRecursive(targetDir),
+    files: allFiles,
+    logsDir: existsSync(backupLogsDir) ? backupLogsDir : '',
+    transcriptPath,
+    transcriptFullPath,
   };
 }
 
