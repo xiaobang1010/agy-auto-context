@@ -1,3 +1,4 @@
+import { classifyToolResultEntry } from './chain.mjs';
 import { resolveHandoffPath, writeTextAtomic } from './paths.mjs';
 import { extractUserText } from './transcript.mjs';
 
@@ -77,14 +78,22 @@ export function extractAssistantText(entry) {
 }
 
 function summarizeToolCallsForCompact(toolCalls) {
-  if (!Array.isArray(toolCalls) || toolCalls.length === 0) return '';
+  if (!Array.isArray(toolCalls) || toolCalls.length === 0) return { tools: '', subagents: [] };
   const parts = [];
+  const subagents = [];
   for (const tc of toolCalls) {
     if (!tc || typeof tc !== 'object') continue;
     const name = typeof tc.name === 'string' && tc.name.trim() ? tc.name.trim() : 'tool';
     const args = tc.args && typeof tc.args === 'object' ? tc.args : {};
+    if (/subagent/i.test(name) || name === 'send_message') {
+      const role = typeof args.Role === 'string' ? args.Role.trim() : '';
+      const typeName = typeof args.TypeName === 'string' ? args.TypeName.trim() : '';
+      const recipient = typeof args.Recipient === 'string' ? args.Recipient.trim() : '';
+      const msg = typeof args.Prompt === 'string' ? args.Prompt : (typeof args.Message === 'string' ? args.Message : '');
+      subagents.push(`${name}(${[typeName, role, recipient].filter(Boolean).join(' / ') || 'call'}${msg ? `: ${clip(msg, 180)}` : ''})`);
+    }
     let hint = '';
-    for (const key of ['Path', 'path', 'filePath', 'TargetFile', 'CommandLine', 'query', 'DirectoryPath', 'SearchPath']) {
+    for (const key of ['Path', 'path', 'filePath', 'TargetFile', 'CommandLine', 'Role', 'Recipient', 'query', 'DirectoryPath', 'SearchPath']) {
       if (typeof args[key] === 'string' && args[key].trim()) {
         hint = args[key].replace(/\s+/g, ' ').trim().slice(0, 120);
         break;
@@ -92,12 +101,13 @@ function summarizeToolCallsForCompact(toolCalls) {
     }
     parts.push(hint ? `${name}(${hint})` : name);
   }
-  return parts.join(', ');
+  return { tools: parts.join(', '), subagents };
 }
 
 export function buildCompactTranscriptInput({
   entries = [],
   priorSummary = '',
+  preservedAssets = [],
   currentUserInput = '',
   maxChars = DEFAULT_MAX_COMPACT_INPUT_CHARS,
 } = {}) {
@@ -108,6 +118,18 @@ export function buildCompactTranscriptInput({
       priority: 3,
       text: `[PRIOR_COMPACTION_SUMMARY]\n${clipMultiline(priorSummary, 10000)}`,
     });
+  }
+
+  if (Array.isArray(preservedAssets) && preservedAssets.length > 0) {
+    const assetLines = preservedAssets
+      .filter((a) => a && typeof a.fullPath === 'string')
+      .map((a) => `- ${a.relativePath || a.fullPath} -> ${a.fullPath}`);
+    if (assetLines.length > 0) {
+      blocks.push({
+        priority: 3,
+        text: `[PRESERVED_ARTIFACTS_AND_UPLOADS]\n${assetLines.join('\n')}`,
+      });
+    }
   }
 
   for (const entry of entries) {
@@ -121,19 +143,35 @@ export function buildCompactTranscriptInput({
     }
     if (entry.type === 'USER_INPUT') {
       const txt = clipMultiline(extractUserText(entry.content), 2400);
-      if (txt) {
-        blocks.push({ priority: 2, text: `[USER]\n${txt}` });
+      const mediaNote = Array.isArray(entry.media) && entry.media.length > 0
+        ? `[ATTACHMENTS: ${entry.media.length} file(s)] `
+        : '';
+      if (txt || mediaNote) {
+        blocks.push({ priority: 2, text: `[USER]\n${mediaNote}${txt}`.trim() });
       }
       continue;
     }
     if (entry.type === 'PLANNER_RESPONSE') {
-      const tools = summarizeToolCallsForCompact(entry.tool_calls);
+      const { tools, subagents } = summarizeToolCallsForCompact(entry.tool_calls);
       const resp = clipMultiline(extractAssistantText(entry), 3000);
+      for (const sa of subagents) {
+        blocks.push({ priority: 2, text: `[SUBAGENT] ${sa}` });
+      }
       if (tools) {
         blocks.push({ priority: 1, text: `[TOOLS] ${tools}` });
       }
       if (resp) {
         blocks.push({ priority: 2, text: `[ASSISTANT]\n${resp}` });
+      }
+      continue;
+    }
+    if (entry.type === 'GENERIC') {
+      const outcome = classifyToolResultEntry(entry);
+      if (outcome) {
+        blocks.push({
+          priority: outcome.kind === 'error' ? 2 : 1,
+          text: `${outcome.kind === 'error' ? '[TOOL_ERROR]' : '[TOOL_RESULT]'}\n${outcome.text}`,
+        });
       }
     }
   }
@@ -196,6 +234,7 @@ export function formatCompactedHandoffMarkdown({
   conversationId,
   chainId = '',
   chainPath = '',
+  preservedAssets = [],
   oldTitle = '',
   triggerType = 'hot',
   contextTokens = 0,
@@ -212,11 +251,17 @@ export function formatCompactedHandoffMarkdown({
     `- Previous Conversation ID: ${conversationId}`,
     `- Previous Title: ${oldTitle || '(untitled)'}`,
     `- Trigger: ${triggerType} (context=${Math.round(contextTokens / 1000)}K, idle=${Math.round(idleMinutes)}m)`,
-    `- Compaction Mode: llm (${summaryModel || 'flash'})`,
+    `- Compaction Mode: llm (${summaryModel || 'same'})`,
     `- Generated At: ${nowIso}`,
   ];
   if (chainId) lines.push(`- Chain ID: ${chainId}`);
   if (chainPath) lines.push(`- Unified Local History: ${chainPath}`);
+  if (Array.isArray(preservedAssets) && preservedAssets.length > 0) {
+    lines.push('- Preserved Artifacts & Uploads:');
+    for (const a of preservedAssets.slice(0, 20)) {
+      if (a?.fullPath) lines.push(`  - ${a.fullPath}`);
+    }
+  }
   lines.push('');
   lines.push(String(summaryBody || '').trim());
   lines.push('');
@@ -239,6 +284,7 @@ export function buildHandoffMarkdown({
   conversationId,
   chainId = '',
   chainPath = '',
+  preservedAssets = [],
   priorSummary = '',
   oldTitle = '',
   triggerType = 'hot',
@@ -282,6 +328,12 @@ export function buildHandoffMarkdown({
   ];
   if (chainId) lines.push(`- Chain ID: ${chainId}`);
   if (chainPath) lines.push(`- Unified Local History: ${chainPath}`);
+  if (Array.isArray(preservedAssets) && preservedAssets.length > 0) {
+    lines.push('- Preserved Artifacts & Uploads:');
+    for (const a of preservedAssets.slice(0, 20)) {
+      if (a?.fullPath) lines.push(`  - ${a.fullPath}`);
+    }
+  }
   lines.push('');
 
   if (typeof priorSummary === 'string' && priorSummary.trim()) {

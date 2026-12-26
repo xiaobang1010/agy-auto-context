@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { appendSegmentToChain, readChainSegments } from '../src/chain.mjs';
+import { appendSegmentToChain, backupConversationAssets, readChainSegments } from '../src/chain.mjs';
 import { compactConversationWithModel } from '../src/compactor.mjs';
 import { DEFAULT_CONFIG } from '../src/config.mjs';
 import {
@@ -255,11 +255,28 @@ test('handoff: generates bounded zero-token handoff file and continuation prompt
   try {
     const convId = 'aaaaaaaa-1111-2222-3333-444444444444';
     const entries = [
-      { type: 'USER_INPUT', content: '<USER_REQUEST>\nBuild plugin core\n</USER_REQUEST>' },
+      {
+        type: 'USER_INPUT',
+        content: '<USER_REQUEST>\nBuild plugin core\n</USER_REQUEST>',
+        media: [{ mime_type: 'image/png', uri: 'file:///shot.png' }],
+      },
       {
         type: 'PLANNER_RESPONSE',
         response: 'Implemented [ui.mjs](file:///workspace/src/ui.mjs)）：居中 and config modules.',
-        tool_calls: [{ name: 'write_file', args: { Path: 'd:\\workspace\\src\\policy.mjs' } }],
+        tool_calls: [
+          { name: 'write_file', args: { Path: 'd:\\workspace\\src\\policy.mjs' } },
+          { name: 'invoke_subagent', args: { TypeName: 'research', Role: 'Code Reviewer', Prompt: 'Audit edge cases' } },
+        ],
+      },
+      {
+        type: 'GENERIC',
+        status: 'DONE',
+        content: 'Created At: 2026-12-26T10:00:00Z Completed At: 2026-12-26T10:00:01Z Showing lines 1-200 of 200\nconst rawDump = true;',
+      },
+      {
+        type: 'GENERIC',
+        status: 'ERROR',
+        content: 'Created At: 2026-12-26T10:00:02Z Completed At: 2026-12-26T10:00:03Z Command exited with code 1\nAssertionError: mismatch',
       },
     ];
     const md = buildHandoffMarkdown({
@@ -286,9 +303,16 @@ test('handoff: generates bounded zero-token handoff file and continuation prompt
     const compactInput = buildCompactTranscriptInput({
       entries,
       priorSummary: 'Prior summary context',
+      preservedAssets: [{ relativePath: 'plan.md', fullPath: join(dir, 'chains', `${convId}_assets`, convId, 'plan.md') }],
       currentUserInput: 'Add unit tests next',
     });
     assert.ok(compactInput.includes('[PRIOR_COMPACTION_SUMMARY]'));
+    assert.ok(compactInput.includes('[PRESERVED_ARTIFACTS_AND_UPLOADS]'));
+    assert.ok(compactInput.includes('[ATTACHMENTS: 1 file(s)]'));
+    assert.ok(compactInput.includes('[SUBAGENT] invoke_subagent(research / Code Reviewer: Audit edge cases)'));
+    assert.ok(compactInput.includes('[TOOL_ERROR]'));
+    assert.ok(compactInput.includes('AssertionError: mismatch'));
+    assert.equal(compactInput.includes('const rawDump = true;'), false);
     assert.ok(compactInput.includes('Build plugin core'));
     assert.ok(compactInput.includes('write_file(d:\\workspace\\src\\policy.mjs)'));
 
@@ -368,6 +392,28 @@ test('chain and compactor: stitches multi-hop segments and always deletes epheme
     });
     assert.equal(upserted.segmentCount, 2);
     assert.ok(readFileSync(upserted.markdownPath, 'utf-8').includes('Second goal updated'));
+
+    const fakeAppData = join(dir, 'appdata');
+    const brainConv = join(fakeAppData, 'brain', chainId);
+    mkdirSync(join(brainConv, '.system_generated', 'logs'), { recursive: true });
+    mkdirSync(join(brainConv, '.user_uploaded'), { recursive: true });
+    mkdirSync(join(brainConv, 'scratch'), { recursive: true });
+    writeFileSync(join(brainConv, 'design.html'), '<h1>Design</h1>', 'utf-8');
+    writeFileSync(join(brainConv, '.user_uploaded', 'shot.png'), 'pngbytes', 'utf-8');
+    writeFileSync(join(brainConv, 'scratch', 'note.txt'), 'scratch', 'utf-8');
+    writeFileSync(join(brainConv, '.system_generated', 'logs', 'transcript.jsonl'), '{}\n', 'utf-8');
+
+    const backed = backupConversationAssets({
+      pluginDataDir: dir,
+      chainId,
+      conversationId: chainId,
+      env: { ANTIGRAVITY_APP_DATA_DIR: fakeAppData },
+    });
+    assert.equal(backed.files.length, 3);
+    assert.equal(existsSync(join(backed.assetsDir, 'design.html')), true);
+    assert.equal(existsSync(join(backed.assetsDir, '.user_uploaded', 'shot.png')), true);
+    assert.equal(existsSync(join(backed.assetsDir, 'scratch', 'note.txt')), true);
+    assert.equal(existsSync(join(backed.assetsDir, '.system_generated')), false);
 
     const deletedHelpers = [];
     let createdPayload = null;

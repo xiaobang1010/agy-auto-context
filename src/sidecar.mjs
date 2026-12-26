@@ -2,7 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, unlinkSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
-import { appendSegmentToChain, readPriorHandoffSummary } from './chain.mjs';
+import { appendSegmentToChain, backupConversationAssets, readPriorHandoffSummary } from './chain.mjs';
 import { compactConversationWithModel } from './compactor.mjs';
 import { loadConfig, saveConfig } from './config.mjs';
 import {
@@ -161,6 +161,12 @@ export async function executeCompactedHandoff({
   const nowIso = new Date(nowMs).toISOString();
 
   const chainId = state.chains[oldConversationId]?.chainId || oldConversationId;
+  const assetBackup = backupConversationAssets({
+    pluginDataDir,
+    chainId,
+    conversationId: oldConversationId,
+    env,
+  });
   const chainInfo = appendSegmentToChain({
     pluginDataDir,
     chainId,
@@ -169,6 +175,7 @@ export async function executeCompactedHandoff({
     triggerType,
     contextTokens: effectiveContextTokens,
     entries,
+    preservedAssets: assetBackup.files,
     nowIso,
   });
 
@@ -187,6 +194,7 @@ export async function executeCompactedHandoff({
       env,
       entries,
       priorSummary,
+      preservedAssets: chainInfo.preservedAssets,
       oldTitle,
       currentUserInput,
       locale: resolvedLocale,
@@ -202,6 +210,7 @@ export async function executeCompactedHandoff({
         conversationId: oldConversationId,
         chainId,
         chainPath: chainInfo.markdownPath,
+        preservedAssets: chainInfo.preservedAssets,
         oldTitle,
         triggerType,
         contextTokens: effectiveContextTokens,
@@ -219,6 +228,7 @@ export async function executeCompactedHandoff({
       conversationId: oldConversationId,
       chainId,
       chainPath: chainInfo.markdownPath,
+      preservedAssets: chainInfo.preservedAssets,
       priorSummary,
       oldTitle,
       triggerType,
@@ -314,6 +324,13 @@ export async function executePendingCleanup({
   const chainId = pending.chainId || oldId;
   const action = pending.action === 'archive' ? 'archive' : 'delete';
 
+  const assetBackup = backupConversationAssets({
+    pluginDataDir,
+    chainId,
+    conversationId: oldId,
+    env,
+  });
+
   const txPath = resolveSafeTranscriptPath({ conversationId: oldId, env });
   if (txPath) {
     const entries = parseTranscriptEntries(txPath);
@@ -327,6 +344,7 @@ export async function executePendingCleanup({
           conversationId: oldId,
           contextTokens: metrics.contextTokens,
           entries,
+          preservedAssets: assetBackup.files,
           nowIso: new Date().toISOString(),
         });
       } catch {}
