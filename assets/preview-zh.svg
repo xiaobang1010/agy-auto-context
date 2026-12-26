@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 364" width="860" height="364" fill="none">
+  <rect width="860" height="364" rx="16" fill="#09090b"/>
+  <rect x="0.5" y="0.5" width="859" height="363" rx="15.5" stroke="#242429"/>
+
+  <g font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif">
+    <text x="32" y="42" fill="#f4f4f5" font-size="14" font-weight="600">动态上下文</text>
+    <rect x="334" y="26" width="94" height="22" rx="11" fill="#111114" stroke="#242429"/>
+    <circle cx="348" cy="37" r="3.5" fill="#22c55e"/>
+    <text x="358" y="41" fill="#a1a1aa" font-size="11">热缓存健康</text>
+
+    <rect x="28" y="58" width="400" height="148" rx="14" fill="#111114" stroke="#242429"/>
+    <g transform="translate(96, 132)">
+      <circle cx="0" cy="0" r="44" stroke="#242429" stroke-width="8.5"/>
+      <circle cx="0" cy="0" r="44" stroke="#3b82f6" stroke-width="8.5" stroke-linecap="round" stroke-dasharray="276.46" stroke-dashoffset="55.3" transform="rotate(-90)"/>
+      <text x="0" y="2" text-anchor="middle" fill="#f4f4f5" font-size="22" font-weight="700">80%</text>
+      <text x="0" y="19" text-anchor="middle" fill="#8e8e98" font-size="10.5">241K / 300K</text>
+    </g>
+
+    <text x="172" y="96" fill="#8e8e98" font-size="12">缓存命中率</text>
+    <text x="406" y="96" text-anchor="end" fill="#f4f4f5" font-size="14" font-weight="600">96.3%</text>
+
+    <text x="172" y="128" fill="#8e8e98" font-size="12">空闲时间</text>
+    <text x="406" y="128" text-anchor="end" fill="#f4f4f5" font-size="12.5">1m / 45m</text>
+
+    <line x1="172" y1="146" x2="406" y2="146" stroke="#242429"/>
+    <text x="172" y="172" fill="#8e8e98" font-size="12">累计已省</text>
+    <text x="406" y="172" text-anchor="end" fill="#22c55e" font-size="13" font-weight="600">412.6K (46.8%)</text>
+
+    <rect x="28" y="220" width="400" height="116" rx="14" fill="#111114" stroke="#242429"/>
+    <text x="48" y="250" fill="#f4f4f5" font-size="12.5" font-weight="500">自动续接</text>
+    <text x="48" y="266" fill="#8e8e98" font-size="10.5">到达上限或冷缓存空闲时自动开启新会话</text>
+    <rect x="372" y="242" width="36" height="20" rx="10" fill="#3b82f6"/>
+    <circle cx="398" cy="252" r="8" fill="#ffffff"/>
+
+    <line x1="28" y1="282" x2="428" y2="282" stroke="#242429"/>
+    <text x="48" y="314" fill="#8e8e98" font-size="11.5">上限</text>
+    <rect x="80" y="299" width="54" height="22" rx="6" fill="#09090b" stroke="#242429"/>
+    <text x="107" y="314" text-anchor="middle" fill="#f4f4f5" font-size="11.5">300K</text>
+
+    <text x="158" y="314" fill="#8e8e98" font-size="11.5">空闲</text>
+    <rect x="190" y="299" width="60" height="22" rx="6" fill="#09090b" stroke="#242429"/>
+    <text x="220" y="314" text-anchor="middle" fill="#f4f4f5" font-size="11.5">45 分钟</text>
+
+    <text x="274" y="314" fill="#8e8e98" font-size="11.5">最小</text>
+    <rect x="306" y="299" width="54" height="22" rx="6" fill="#09090b" stroke="#242429"/>
+    <text x="333" y="314" text-anchor="middle" fill="#f4f4f5" font-size="11.5">100K</text>
+
+    <line x1="452" y1="28" x2="452" y2="336" stroke="#1e1e23"/>
+
+    <text x="478" y="42" fill="#8e8e98" font-size="12" font-weight="500">旧窗内联提示条（拦截于模型调用前 · 原窗 0 消耗）</text>
+
+    <rect x="478" y="58" width="354" height="94" rx="12" fill="#111114" stroke="#242429"/>
+    <text x="498" y="88" fill="#8e8e98" font-size="11.5">动态上下文 · 上下文已达 312K，已自动续接至新会话</text>
+    <text x="498" y="124" fill="#60a5fa" font-size="16" font-weight="700" text-decoration="underline">权限模块重构（续） →</text>
+
+    <rect x="478" y="168" width="354" height="94" rx="12" fill="#111114" stroke="#242429"/>
+    <text x="498" y="198" fill="#8e8e98" font-size="11.5">动态上下文 · 空闲 52 分钟，已自动续接至新会话</text>
+    <text x="498" y="234" fill="#60a5fa" font-size="16" font-weight="700" text-decoration="underline">构建流水线排查（续） →</text>
+
+    <rect x="478" y="278" width="354" height="58" rx="12" fill="#111114" stroke="#242429"/>
+    <text x="498" y="303" fill="#f4f4f5" font-size="12" font-weight="500">本地零 Token 摘要 · 严格继承原项目与当前模型</text>
+    <text x="498" y="322" fill="#8e8e98" font-size="11">忽略链接继续在旧窗发消息即视为留守，绝不重复建窗</text>
+  </g>
+</svg>
