@@ -8,7 +8,7 @@ export const CONFIG_LIMITS = Object.freeze({
   coldMinContextK: { min: 50, max: 2000 },
 });
 
-export const COMPACTION_MODELS = Object.freeze(['flash', 'pro', 'same', 'flash_lite', 'local']);
+export const COMPACTION_MODELS = Object.freeze(['same', 'flash', 'pro', 'flash_lite', 'local']);
 export const OLD_SESSION_ACTIONS = Object.freeze(['delete', 'archive', 'keep']);
 
 export const DEFAULT_CONFIG = Object.freeze({
@@ -17,7 +17,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   coldIdleMinutes: 45,
   coldMinContextK: 100,
   language: 'auto',
-  compactionModel: 'flash',
+  compactionModel: 'same',
   oldSessionAction: 'delete',
 });
 

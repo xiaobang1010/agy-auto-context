@@ -27,15 +27,16 @@ const LOCALE_LANGUAGE_NAMES = Object.freeze({
   id: 'Indonesian',
 });
 
-export function resolveCompactionModel({ configuredModel = 'flash', conversationModel = '' } = {}) {
-  const norm = typeof configuredModel === 'string' ? configuredModel.trim().toLowerCase() : 'flash';
+export function resolveCompactionModel({ configuredModel = 'same', conversationModel = '' } = {}) {
+  const norm = typeof configuredModel === 'string' ? configuredModel.trim().toLowerCase() : 'same';
   if (norm === 'local') return '';
   if (norm === 'same') {
     const conv = typeof conversationModel === 'string' ? conversationModel.trim() : '';
     return conv && conv.toLowerCase() !== 'auto' ? conv : 'flash';
   }
   if (norm === 'pro' || norm === 'flash' || norm === 'flash_lite') return norm;
-  return 'flash';
+  const conv = typeof conversationModel === 'string' ? conversationModel.trim() : '';
+  return conv && conv.toLowerCase() !== 'auto' ? conv : 'flash';
 }
 
 export function buildCompactionPrompt({
@@ -104,7 +105,7 @@ export async function compactConversationWithModel({
   oldTitle = '',
   currentUserInput = '',
   locale = 'en',
-  configuredModel = 'flash',
+  configuredModel = 'same',
   conversationModel = '',
   timeoutMs = DEFAULT_TIMEOUT_MS,
   pollIntervalMs = DEFAULT_POLL_MS,

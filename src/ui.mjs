@@ -343,9 +343,9 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
         <div id="desc-compaction-model" class="row-desc">${initialMsg.compactionModelDesc}</div>
       </div>
       <select id="sel-compaction-model" class="sel-input" aria-label="${initialMsg.compactionModel}">
+        <option value="same">${initialMsg.optModelSame}</option>
         <option value="flash">${initialMsg.optModelFlash}</option>
         <option value="pro">${initialMsg.optModelPro}</option>
-        <option value="same">${initialMsg.optModelSame}</option>
         <option value="flash_lite">${initialMsg.optModelFlashLite}</option>
         <option value="local">${initialMsg.optModelLocal}</option>
       </select>
@@ -399,7 +399,7 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     hotMaxContextK: 300,
     coldIdleMinutes: 45,
     coldMinContextK: 100,
-    compactionModel: 'flash',
+    compactionModel: 'same',
     oldSessionAction: 'delete',
   };
 
@@ -443,9 +443,9 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     $('desc-compaction-model').textContent = msg.compactionModelDesc;
     const cmSel = $('sel-compaction-model');
     cmSel.setAttribute('aria-label', msg.compactionModel);
-    cmSel.options[0].textContent = msg.optModelFlash;
-    cmSel.options[1].textContent = msg.optModelPro;
-    cmSel.options[2].textContent = msg.optModelSame;
+    cmSel.options[0].textContent = msg.optModelSame;
+    cmSel.options[1].textContent = msg.optModelFlash;
+    cmSel.options[2].textContent = msg.optModelPro;
     cmSel.options[3].textContent = msg.optModelFlashLite;
     cmSel.options[4].textContent = msg.optModelLocal;
     $('lbl-old-action').textContent = msg.oldSessionAction;
@@ -490,7 +490,7 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
       $('in-max').value = String(cfg.hotMaxContextK);
       $('in-idle').value = String(cfg.coldIdleMinutes);
       $('in-min').value = String(cfg.coldMinContextK);
-      $('sel-compaction-model').value = String(cfg.compactionModel || 'flash');
+      $('sel-compaction-model').value = String(cfg.compactionModel || 'same');
       $('sel-old-action').value = String(cfg.oldSessionAction || 'delete');
     }
 
