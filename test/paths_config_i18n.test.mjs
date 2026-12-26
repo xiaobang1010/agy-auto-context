@@ -15,6 +15,8 @@ import {
 import {
   isValidConversationId,
   readJsonSafe,
+  resolveChainJsonlPath,
+  resolveChainMarkdownPath,
   resolveHandoffPath,
   resolvePluginDataDir,
   resolveSafeTranscriptPath,
@@ -50,6 +52,10 @@ test('paths: rejects traversal and resolves transcripts dynamically under brain 
     assert.equal(resolveSafeTranscriptPath({ conversationId: '../escape', env }), null);
     assert.equal(resolveHandoffPath(pluginData, '../escape'), null);
     assert.ok(resolveHandoffPath(pluginData, convId)?.endsWith(`${convId}.md`));
+    assert.equal(resolveChainMarkdownPath(pluginData, '../escape'), null);
+    assert.equal(resolveChainJsonlPath(pluginData, '../escape'), null);
+    assert.ok(resolveChainMarkdownPath(pluginData, convId)?.endsWith(`${convId}.md`));
+    assert.ok(resolveChainJsonlPath(pluginData, convId)?.endsWith(`${convId}.jsonl`));
 
     const atomicFile = join(pluginData, 'sample.json');
     writeJsonAtomic(atomicFile, { ok: true, count: 2 });
@@ -64,12 +70,29 @@ test('config: validates ranges, cross-field bounds, and atomic persistence', () 
   try {
     assert.deepEqual(loadConfig(dir), DEFAULT_CONFIG);
 
-    const saved = saveConfig(dir, { hotMaxContextK: 260, coldIdleMinutes: 30, coldMinContextK: 120, enabled: false });
+    const saved = saveConfig(dir, {
+      hotMaxContextK: 260,
+      coldIdleMinutes: 30,
+      coldMinContextK: 120,
+      enabled: false,
+      compactionModel: 'pro',
+      oldSessionAction: 'archive',
+    });
     assert.equal(saved.hotMaxContextK, 260);
     assert.equal(saved.coldIdleMinutes, 30);
     assert.equal(saved.coldMinContextK, 120);
     assert.equal(saved.enabled, false);
+    assert.equal(saved.compactionModel, 'pro');
+    assert.equal(saved.oldSessionAction, 'archive');
     assert.deepEqual(loadConfig(dir), saved);
+
+    const badModel = validateConfig({ compactionModel: 'invalid-model' }, { partial: true });
+    assert.equal(badModel.ok, false);
+    assert.equal(badModel.code, 'INVALID_COMPACTION_MODEL');
+
+    const badAction = validateConfig({ oldSessionAction: 'purge' }, { partial: true });
+    assert.equal(badAction.ok, false);
+    assert.equal(badAction.code, 'INVALID_OLD_SESSION_ACTION');
 
     const lowHot = validateConfig({ hotMaxContextK: 80 }, { partial: true });
     assert.equal(lowHot.ok, false);

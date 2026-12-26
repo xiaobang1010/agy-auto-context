@@ -3,9 +3,22 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { appendSegmentToChain, readChainSegments } from '../src/chain.mjs';
+import { compactConversationWithModel } from '../src/compactor.mjs';
 import { DEFAULT_CONFIG } from '../src/config.mjs';
-import { buildContinuationPrompt, buildHandoffMarkdown, writeHandoffFile } from '../src/handoff.mjs';
-import { appendLedgerEntry, computeSavingsSummary, loadState, recordHandoffState } from '../src/ledger.mjs';
+import {
+  buildCompactTranscriptInput,
+  buildContinuationPrompt,
+  buildHandoffMarkdown,
+  writeHandoffFile,
+} from '../src/handoff.mjs';
+import {
+  appendLedgerEntry,
+  computeSavingsSummary,
+  freezeConversationLedgerMetrics,
+  loadState,
+  recordHandoffState,
+} from '../src/ledger.mjs';
 import { evaluateHandoff, shouldEmitFallbackReminder } from '../src/policy.mjs';
 import { analyzeEntries, resolveEffectiveModel } from '../src/transcript.mjs';
 
@@ -245,12 +258,14 @@ test('handoff: generates bounded zero-token handoff file and continuation prompt
       { type: 'USER_INPUT', content: '<USER_REQUEST>\nBuild plugin core\n</USER_REQUEST>' },
       {
         type: 'PLANNER_RESPONSE',
-        response: 'Implemented config and policy modules.',
+        response: 'Implemented [ui.mjs](file:///workspace/src/ui.mjs)）：居中 and config modules.',
         tool_calls: [{ name: 'write_file', args: { Path: 'd:\\workspace\\src\\policy.mjs' } }],
       },
     ];
     const md = buildHandoffMarkdown({
       conversationId: convId,
+      chainId: convId,
+      chainPath: join(dir, 'chains', `${convId}.md`),
       oldTitle: 'Plugin Build',
       triggerType: 'hot',
       contextTokens: 312000,
@@ -262,20 +277,152 @@ test('handoff: generates bounded zero-token handoff file and continuation prompt
     assert.ok(md.includes('# Conversation Handoff'));
     assert.ok(md.includes('Build plugin core'));
     assert.ok(md.includes('d:\\workspace\\src\\policy.mjs'));
+    const keyFilesSection = md.split('## Key Files')[1]?.split('## ')[0] || '';
+    assert.ok(keyFilesSection.includes('/workspace/src/ui.mjs'));
+    assert.equal(keyFilesSection.includes('）：居中'), false);
     assert.ok(md.includes('Add unit tests next'));
     assert.ok(md.length <= 6000);
+
+    const compactInput = buildCompactTranscriptInput({
+      entries,
+      priorSummary: 'Prior summary context',
+      currentUserInput: 'Add unit tests next',
+    });
+    assert.ok(compactInput.includes('[PRIOR_COMPACTION_SUMMARY]'));
+    assert.ok(compactInput.includes('Build plugin core'));
+    assert.ok(compactInput.includes('write_file(d:\\workspace\\src\\policy.mjs)'));
 
     const outPath = writeHandoffFile({ pluginDataDir: dir, conversationId: convId, markdown: md });
     assert.equal(readFileSync(outPath, 'utf-8'), md);
 
+    const chainFile = join(dir, 'chains', `${convId}.md`);
     const prompt = buildContinuationPrompt({
       handoffPath: outPath,
+      chainPath: chainFile,
       oldConversationId: convId,
       oldTitle: 'Plugin Build',
       currentUserInput: 'Add unit tests next',
     });
     assert.ok(prompt.includes(outPath));
+    assert.ok(prompt.includes(chainFile));
     assert.ok(prompt.includes('Add unit tests next'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('chain and compactor: stitches multi-hop segments and always deletes ephemeral summarizer', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dynctx-chain-'));
+  try {
+    const chainId = 'aaaaaaaa-1111-2222-3333-444444444444';
+    const seg2Id = 'bbbbbbbb-1111-2222-3333-444444444444';
+
+    const first = appendSegmentToChain({
+      pluginDataDir: dir,
+      chainId,
+      conversationId: chainId,
+      title: 'Session One',
+      triggerType: 'hot',
+      contextTokens: 305000,
+      entries: [
+        { type: 'USER_INPUT', created_at: '2026-12-26T10:00:00Z', content: '<USER_REQUEST>\nFirst goal\n</USER_REQUEST>' },
+        { type: 'PLANNER_RESPONSE', created_at: '2026-12-26T10:01:00Z', response: 'First result' },
+      ],
+      nowIso: '2026-12-26T10:02:00Z',
+    });
+    assert.equal(first.segmentCount, 1);
+
+    const second = appendSegmentToChain({
+      pluginDataDir: dir,
+      chainId,
+      conversationId: seg2Id,
+      title: 'Session One (cont.)',
+      triggerType: 'cold',
+      contextTokens: 180000,
+      entries: [
+        { type: 'USER_INPUT', created_at: '2026-12-26T12:00:00Z', content: '<USER_REQUEST>\nSecond goal\n</USER_REQUEST>' },
+        { type: 'PLANNER_RESPONSE', created_at: '2026-12-26T12:01:00Z', response: 'Second result' },
+      ],
+      nowIso: '2026-12-26T12:02:00Z',
+    });
+    assert.equal(second.segmentCount, 2);
+    assert.equal(readChainSegments(dir, chainId).length, 2);
+
+    const unifiedMd = readFileSync(second.markdownPath, 'utf-8');
+    assert.ok(unifiedMd.includes('## Segment 1 · Session One'));
+    assert.ok(unifiedMd.includes('First goal'));
+    assert.ok(unifiedMd.includes('## Segment 2 · Session One (cont.)'));
+    assert.ok(unifiedMd.includes('Second result'));
+
+    const upserted = appendSegmentToChain({
+      pluginDataDir: dir,
+      chainId,
+      conversationId: seg2Id,
+      title: 'Session One (cont.)',
+      triggerType: 'cold',
+      contextTokens: 182000,
+      entries: [
+        { type: 'USER_INPUT', created_at: '2026-12-26T12:00:00Z', content: '<USER_REQUEST>\nSecond goal updated\n</USER_REQUEST>' },
+      ],
+      nowIso: '2026-12-26T12:03:00Z',
+    });
+    assert.equal(upserted.segmentCount, 2);
+    assert.ok(readFileSync(upserted.markdownPath, 'utf-8').includes('Second goal updated'));
+
+    const deletedHelpers = [];
+    let createdPayload = null;
+    const mockClient = {
+      async createConversation(payload) {
+        createdPayload = payload;
+        return { id: 'cccccccc-1111-2222-3333-444444444444' };
+      },
+      async getConversation(id) {
+        return { id, state: { runState: 'RUN_STATE_IDLE' } };
+      },
+      async deleteConversation(id) {
+        deletedHelpers.push(id);
+        return {};
+      },
+    };
+
+    const summaryText = '## 1. Core Goal & User Requirements\nFull compaction checkpoint covering all requirements, decisions, files, and next steps.';
+    const res = await compactConversationWithModel({
+      lsClient: mockClient,
+      entries: [{ type: 'USER_INPUT', content: '<USER_REQUEST>\nKeep quality aligned\n</USER_REQUEST>' }],
+      oldTitle: 'Quality Test',
+      locale: 'zh-CN',
+      configuredModel: 'flash',
+      pollIntervalMs: 10,
+      timeoutMs: 2000,
+      readHelperReplyFn: () => ({ text: summaryText, usage: { inputTokens: 12000 } }),
+    });
+    assert.equal(res.ok, true);
+    assert.equal(res.model, 'flash');
+    assert.equal(res.summary, summaryText);
+    assert.equal(createdPayload.projectId, undefined);
+    assert.deepEqual(deletedHelpers, ['cccccccc-1111-2222-3333-444444444444']);
+
+    const failDeleted = [];
+    const failingClient = {
+      async createConversation() {
+        return { id: 'dddddddd-1111-2222-3333-444444444444' };
+      },
+      async getConversation() {
+        throw new Error('boom');
+      },
+      async deleteConversation(id) {
+        failDeleted.push(id);
+      },
+    };
+    const failRes = await compactConversationWithModel({
+      lsClient: failingClient,
+      entries: [{ type: 'USER_INPUT', content: 'Test failure cleanup' }],
+      configuredModel: 'flash',
+      pollIntervalMs: 10,
+      timeoutMs: 500,
+    });
+    assert.equal(failRes.ok, false);
+    assert.deepEqual(failDeleted, ['dddddddd-1111-2222-3333-444444444444']);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -322,6 +469,21 @@ test('ledger: computes cold/hot counterfactual savings, net loss, and zero-step 
     assert.equal(coldSummary.totalActual, 24000);
     assert.equal(coldSummary.savedTokens, 196000);
     assert.ok(coldSummary.savedPct > 89);
+
+    const froze = freezeConversationLedgerMetrics(dir, 'new-cold', {
+      plannerSteps: [
+        { inputTokens: 20000, cacheReadTokens: 0 },
+        { inputTokens: 2000, cacheReadTokens: 20000 },
+      ],
+    });
+    assert.equal(froze, true);
+    const frozenSummary = computeSavingsSummary({
+      pluginDataDir: dir,
+      readMetricsFn: () => null,
+    });
+    assert.equal(frozenSummary.hasData, true);
+    assert.equal(frozenSummary.totalActual, 24000);
+    assert.equal(frozenSummary.savedTokens, 196000);
 
     const lossDir = mkdtempSync(join(tmpdir(), 'dynctx-loss-'));
     try {

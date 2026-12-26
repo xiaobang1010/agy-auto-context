@@ -230,6 +230,17 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     border: 1px solid var(--border);
     border-radius: 7px;
   }
+  .sel-input {
+    min-width: 132px;
+    padding: 5px 8px;
+    font: inherit;
+    font-size: 12px;
+    color: var(--foreground);
+    background: var(--background);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    cursor: pointer;
+  }
   .unit {
     width: 30px;
     font-size: 12px;
@@ -325,6 +336,32 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
         <span class="unit">K</span>
       </span>
     </div>
+
+    <div class="list-row">
+      <div class="row-meta">
+        <div id="lbl-compaction-model" class="row-title">${initialMsg.compactionModel}</div>
+        <div id="desc-compaction-model" class="row-desc">${initialMsg.compactionModelDesc}</div>
+      </div>
+      <select id="sel-compaction-model" class="sel-input" aria-label="${initialMsg.compactionModel}">
+        <option value="flash">${initialMsg.optModelFlash}</option>
+        <option value="pro">${initialMsg.optModelPro}</option>
+        <option value="same">${initialMsg.optModelSame}</option>
+        <option value="flash_lite">${initialMsg.optModelFlashLite}</option>
+        <option value="local">${initialMsg.optModelLocal}</option>
+      </select>
+    </div>
+
+    <div class="list-row">
+      <div class="row-meta">
+        <div id="lbl-old-action" class="row-title">${initialMsg.oldSessionAction}</div>
+        <div id="desc-old-action" class="row-desc">${initialMsg.oldSessionActionDesc}</div>
+      </div>
+      <select id="sel-old-action" class="sel-input" aria-label="${initialMsg.oldSessionAction}">
+        <option value="delete">${initialMsg.optOldDelete}</option>
+        <option value="archive">${initialMsg.optOldArchive}</option>
+        <option value="keep">${initialMsg.optOldKeep}</option>
+      </select>
+    </div>
   </div>
 
   <div id="cfg-err" class="err-msg hidden"></div>
@@ -357,7 +394,14 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
   let activeController = null;
   let editing = false;
   let latestMsg = DICT.en;
-  let lastConfig = { enabled: true, hotMaxContextK: 300, coldIdleMinutes: 45, coldMinContextK: 100 };
+  let lastConfig = {
+    enabled: true,
+    hotMaxContextK: 300,
+    coldIdleMinutes: 45,
+    coldMinContextK: 100,
+    compactionModel: 'flash',
+    oldSessionAction: 'delete',
+  };
 
   function applyTheme(vars) {
     if (!vars || typeof vars !== 'object') return;
@@ -395,6 +439,22 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     $('lbl-min').textContent = msg.minTrigger;
     $('desc-min').textContent = msg.minTriggerDesc;
     $('unit-min').textContent = msg.unitMin;
+    $('lbl-compaction-model').textContent = msg.compactionModel;
+    $('desc-compaction-model').textContent = msg.compactionModelDesc;
+    const cmSel = $('sel-compaction-model');
+    cmSel.setAttribute('aria-label', msg.compactionModel);
+    cmSel.options[0].textContent = msg.optModelFlash;
+    cmSel.options[1].textContent = msg.optModelPro;
+    cmSel.options[2].textContent = msg.optModelSame;
+    cmSel.options[3].textContent = msg.optModelFlashLite;
+    cmSel.options[4].textContent = msg.optModelLocal;
+    $('lbl-old-action').textContent = msg.oldSessionAction;
+    $('desc-old-action').textContent = msg.oldSessionActionDesc;
+    const oaSel = $('sel-old-action');
+    oaSel.setAttribute('aria-label', msg.oldSessionAction);
+    oaSel.options[0].textContent = msg.optOldDelete;
+    oaSel.options[1].textContent = msg.optOldArchive;
+    oaSel.options[2].textContent = msg.optOldKeep;
   }
 
   function updateStatusBadge(cfg, cur, pct) {
@@ -430,6 +490,8 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
       $('in-max').value = String(cfg.hotMaxContextK);
       $('in-idle').value = String(cfg.coldIdleMinutes);
       $('in-min').value = String(cfg.coldMinContextK);
+      $('sel-compaction-model').value = String(cfg.compactionModel || 'flash');
+      $('sel-old-action').value = String(cfg.oldSessionAction || 'delete');
     }
 
     const cur = data.current || null;
@@ -568,6 +630,14 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
   for (const id of ['in-max', 'in-idle', 'in-min']) {
     $(id).addEventListener('change', scheduleNumberSave);
   }
+
+  $('sel-compaction-model').addEventListener('change', () => {
+    pushConfig({ compactionModel: $('sel-compaction-model').value });
+  });
+
+  $('sel-old-action').addEventListener('change', () => {
+    pushConfig({ oldSessionAction: $('sel-old-action').value });
+  });
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {

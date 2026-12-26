@@ -23,7 +23,7 @@ export function loadLedger(pluginDataDir) {
 
 export function appendLedgerEntry(pluginDataDir, entry) {
   const ledger = loadLedger(pluginDataDir);
-  ledger.entries.push({
+  const record = {
     oldConversationId: String(entry.oldConversationId || ''),
     newConversationId: String(entry.newConversationId || ''),
     triggerType: entry.triggerType === 'cold' ? 'cold' : 'hot',
@@ -32,12 +32,42 @@ export function appendLedgerEntry(pluginDataDir, entry) {
     oldTitle: String(entry.oldTitle || ''),
     newTitle: String(entry.newTitle || ''),
     createdAt: Number(entry.createdAt) || Date.now(),
-  });
+  };
+  if (typeof entry.chainId === 'string' && entry.chainId) {
+    record.chainId = entry.chainId;
+  }
+  if (typeof entry.summaryMode === 'string' && entry.summaryMode) {
+    record.summaryMode = entry.summaryMode;
+  }
+  ledger.entries.push(record);
   if (ledger.entries.length > MAX_LEDGER_ENTRIES) {
     ledger.entries = ledger.entries.slice(-MAX_LEDGER_ENTRIES);
   }
   writeJsonAtomic(ledgerPath(pluginDataDir), ledger);
   return ledger;
+}
+
+export function freezeConversationLedgerMetrics(pluginDataDir, conversationId, metrics) {
+  if (!conversationId || !metrics || !Array.isArray(metrics.plannerSteps) || metrics.plannerSteps.length === 0) {
+    return false;
+  }
+  const ledger = loadLedger(pluginDataDir);
+  let changed = false;
+  let actual = 0;
+  for (const s of metrics.plannerSteps) {
+    actual += (Number(s.inputTokens) || 0) + CACHE_READ_WEIGHT * (Number(s.cacheReadTokens) || 0);
+  }
+  const stepCount = metrics.plannerSteps.length;
+  for (const entry of ledger.entries) {
+    if (entry?.newConversationId !== conversationId) continue;
+    entry.frozenActual = actual;
+    entry.frozenStepCount = stepCount;
+    changed = true;
+  }
+  if (changed) {
+    writeJsonAtomic(ledgerPath(pluginDataDir), ledger);
+  }
+  return changed;
 }
 
 export function loadState(pluginDataDir) {
@@ -47,25 +77,98 @@ export function loadState(pluginDataDir) {
     handedOff: safe.handedOff && typeof safe.handedOff === 'object' ? safe.handedOff : {},
     handoffTargets: safe.handoffTargets && typeof safe.handoffTargets === 'object' ? safe.handoffTargets : {},
     reminded: safe.reminded && typeof safe.reminded === 'object' ? safe.reminded : {},
+    chains: safe.chains && typeof safe.chains === 'object' ? safe.chains : {},
+    pendingCleanup: safe.pendingCleanup && typeof safe.pendingCleanup === 'object' ? safe.pendingCleanup : {},
+    cleanedUp: safe.cleanedUp && typeof safe.cleanedUp === 'object' ? safe.cleanedUp : {},
+    internalHelpers: safe.internalHelpers && typeof safe.internalHelpers === 'object' ? safe.internalHelpers : {},
     detectedLocale: typeof safe.detectedLocale === 'string' ? safe.detectedLocale : '',
   };
 }
 
-export function recordHandoffState(pluginDataDir, { oldConversationId, newConversationId, nowMs = Date.now() }) {
+export function recordHandoffState(pluginDataDir, {
+  oldConversationId,
+  newConversationId,
+  chainId = '',
+  segmentCount = 1,
+  oldSessionAction = 'keep',
+  nowMs = Date.now(),
+}) {
   const state = loadState(pluginDataDir);
+  const resolvedChainId = chainId || state.chains[oldConversationId]?.chainId || oldConversationId || '';
   if (oldConversationId) {
     state.handedOff[oldConversationId] = {
       handedOffAt: nowMs,
       newConversationId: newConversationId || '',
     };
+    if (resolvedChainId) {
+      state.chains[oldConversationId] = {
+        chainId: resolvedChainId,
+        segmentIndex: Math.max(1, Number(segmentCount) || 1),
+        parentId: state.chains[oldConversationId]?.parentId || '',
+      };
+    }
   }
   if (newConversationId) {
     state.handoffTargets[newConversationId] = {
       fromConversationId: oldConversationId || '',
+      chainId: resolvedChainId,
       createdAt: nowMs,
+    };
+    if (resolvedChainId) {
+      state.chains[newConversationId] = {
+        chainId: resolvedChainId,
+        segmentIndex: Math.max(1, Number(segmentCount) || 1) + 1,
+        parentId: oldConversationId || '',
+      };
+    }
+    if (oldConversationId && (oldSessionAction === 'delete' || oldSessionAction === 'archive')) {
+      state.pendingCleanup[newConversationId] = {
+        oldConversationId,
+        chainId: resolvedChainId,
+        action: oldSessionAction,
+        createdAt: nowMs,
+      };
+    }
+  }
+  writeJsonAtomic(statePath(pluginDataDir), state);
+  return state;
+}
+
+export function clearPendingCleanup(pluginDataDir, newConversationId, { oldConversationId = '', action = '', chainId = '', nowMs = Date.now() } = {}) {
+  const state = loadState(pluginDataDir);
+  if (newConversationId && Object.prototype.hasOwnProperty.call(state.pendingCleanup, newConversationId)) {
+    delete state.pendingCleanup[newConversationId];
+  }
+  if (oldConversationId && action) {
+    state.cleanedUp[oldConversationId] = {
+      action,
+      chainId,
+      cleanedAt: nowMs,
     };
   }
   writeJsonAtomic(statePath(pluginDataDir), state);
+  return state;
+}
+
+export function markInternalHelper(pluginDataDir, helperId, nowMs = Date.now()) {
+  if (!helperId) return loadState(pluginDataDir);
+  const state = loadState(pluginDataDir);
+  state.internalHelpers[helperId] = nowMs;
+  const cutoff = nowMs - 30 * 60000;
+  for (const [id, ts] of Object.entries(state.internalHelpers)) {
+    if (Number(ts) < cutoff) delete state.internalHelpers[id];
+  }
+  writeJsonAtomic(statePath(pluginDataDir), state);
+  return state;
+}
+
+export function unmarkInternalHelper(pluginDataDir, helperId) {
+  if (!helperId) return loadState(pluginDataDir);
+  const state = loadState(pluginDataDir);
+  if (Object.prototype.hasOwnProperty.call(state.internalHelpers, helperId)) {
+    delete state.internalHelpers[helperId];
+    writeJsonAtomic(statePath(pluginDataDir), state);
+  }
   return state;
 }
 
@@ -107,14 +210,21 @@ export function computeSavingsSummary({ pluginDataDir, env = process.env, readMe
 
     const metrics = reader(entry.newConversationId);
     const steps = metrics?.plannerSteps;
-    if (!Array.isArray(steps) || steps.length === 0) continue;
-
     let actual = 0;
-    for (const s of steps) {
-      actual += (Number(s.inputTokens) || 0) + CACHE_READ_WEIGHT * (Number(s.cacheReadTokens) || 0);
+    let n = 0;
+
+    if (Array.isArray(steps) && steps.length > 0) {
+      for (const s of steps) {
+        actual += (Number(s.inputTokens) || 0) + CACHE_READ_WEIGHT * (Number(s.cacheReadTokens) || 0);
+      }
+      n = steps.length;
+    } else if (Number(entry.frozenStepCount) > 0 && Number.isFinite(Number(entry.frozenActual))) {
+      actual = Number(entry.frozenActual);
+      n = Number(entry.frozenStepCount);
+    } else {
+      continue;
     }
 
-    const n = steps.length;
     const baseline = entry.triggerType === 'cold'
       ? baseCtx + Math.max(0, n - 1) * CACHE_READ_WEIGHT * baseCtx
       : n * CACHE_READ_WEIGHT * baseCtx;

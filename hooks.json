@@ -4,7 +4,7 @@
       {
         "type": "command",
         "command": "node ./src/hook.mjs",
-        "timeout": 10
+        "timeout": 90
       }
     ]
   }

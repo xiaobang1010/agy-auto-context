@@ -1,11 +1,13 @@
 import { resolveHandoffPath, writeTextAtomic } from './paths.mjs';
 import { extractUserText } from './transcript.mjs';
 
-const MAX_HANDOFF_CHARS = 6000;
-const MAX_GOALS = 6;
-const MAX_PROGRESS = 6;
-const MAX_FILES = 15;
-const PATH_IN_TEXT_RE = /(?:[A-Za-z]:\\[^\s"'`<>|]+|\/(?:Users|home|workspace|var|etc|opt|tmp|srv)\/[^\s"'`<>|]+)/g;
+const MAX_HANDOFF_CHARS = 12000;
+const MAX_FALLBACK_HANDOFF_CHARS = 6000;
+const MAX_GOALS = 10;
+const MAX_PROGRESS = 10;
+const MAX_FILES = 20;
+const DEFAULT_MAX_COMPACT_INPUT_CHARS = 160000;
+const PATH_IN_TEXT_RE = /(?:[A-Za-z]:\\[^\s"'`<>|()[\]{}，。；：！？（）【】]+|\/(?:Users|home|workspace|var|etc|opt|tmp|srv)\/[^\s"'`<>|()[\]{}，。；：！？（）【】]+)/g;
 
 function clip(text, maxLen) {
   const s = String(text || '').replace(/\s+/g, ' ').trim();
@@ -13,14 +15,28 @@ function clip(text, maxLen) {
   return s.length > maxLen ? `${s.slice(0, maxLen).trim()}...` : s;
 }
 
+function clipMultiline(text, maxLen) {
+  const s = String(text || '').trim();
+  if (!s) return '';
+  return s.length > maxLen ? `${s.slice(0, maxLen).trimEnd()}...` : s;
+}
+
+function cleanCandidatePath(raw) {
+  if (typeof raw !== 'string') return '';
+  let cleaned = raw.trim().replace(/^["'`(<[]+|["'`.,;:!?)\]>]+$/g, '');
+  cleaned = cleaned.replace(/^file:\/{2,3}/i, '');
+  if (!cleaned || cleaned.length < 4 || cleaned.length > 260) return '';
+  if (cleaned.includes('.system_generated') || cleaned.includes('.user_uploaded')) return '';
+  if (/\[eval\d*\]/i.test(cleaned)) return '';
+  if (/[\u4e00-\u9fff]/.test(cleaned) && /[)：；，]/.test(cleaned)) return '';
+  return cleaned;
+}
+
 function collectFilesFromEntries(entries) {
   const seen = new Set();
   const addPath = (raw) => {
-    if (typeof raw !== 'string') return;
-    const cleaned = raw.trim().replace(/^["'`]+|["'`.,;:)]+$/g, '');
-    if (!cleaned || cleaned.length < 3 || cleaned.length > 260) return;
-    if (cleaned.includes('.system_generated') || cleaned.includes('.user_uploaded')) return;
-    seen.add(cleaned);
+    const cleaned = cleanCandidatePath(raw);
+    if (cleaned) seen.add(cleaned);
   };
 
   for (const entry of entries) {
@@ -41,11 +57,17 @@ function collectFilesFromEntries(entries) {
         addPath(m[0]);
       }
     }
+    const resp = extractAssistantText(entry);
+    if (resp) {
+      for (const m of resp.matchAll(PATH_IN_TEXT_RE)) {
+        addPath(m[0]);
+      }
+    }
   }
   return [...seen].slice(-MAX_FILES);
 }
 
-function extractAssistantText(entry) {
+export function extractAssistantText(entry) {
   for (const key of ['response', 'text', 'message', 'content']) {
     if (typeof entry?.[key] === 'string' && entry[key].trim()) {
       return entry[key].trim();
@@ -54,8 +76,170 @@ function extractAssistantText(entry) {
   return '';
 }
 
+function summarizeToolCallsForCompact(toolCalls) {
+  if (!Array.isArray(toolCalls) || toolCalls.length === 0) return '';
+  const parts = [];
+  for (const tc of toolCalls) {
+    if (!tc || typeof tc !== 'object') continue;
+    const name = typeof tc.name === 'string' && tc.name.trim() ? tc.name.trim() : 'tool';
+    const args = tc.args && typeof tc.args === 'object' ? tc.args : {};
+    let hint = '';
+    for (const key of ['Path', 'path', 'filePath', 'TargetFile', 'CommandLine', 'query', 'DirectoryPath', 'SearchPath']) {
+      if (typeof args[key] === 'string' && args[key].trim()) {
+        hint = args[key].replace(/\s+/g, ' ').trim().slice(0, 120);
+        break;
+      }
+    }
+    parts.push(hint ? `${name}(${hint})` : name);
+  }
+  return parts.join(', ');
+}
+
+export function buildCompactTranscriptInput({
+  entries = [],
+  priorSummary = '',
+  currentUserInput = '',
+  maxChars = DEFAULT_MAX_COMPACT_INPUT_CHARS,
+} = {}) {
+  const blocks = [];
+
+  if (typeof priorSummary === 'string' && priorSummary.trim()) {
+    blocks.push({
+      priority: 3,
+      text: `[PRIOR_COMPACTION_SUMMARY]\n${clipMultiline(priorSummary, 10000)}`,
+    });
+  }
+
+  for (const entry of entries) {
+    if (!entry || typeof entry !== 'object') continue;
+    if (entry.type === 'CHECKPOINT' && typeof entry.content === 'string' && entry.content.trim()) {
+      blocks.push({
+        priority: 3,
+        text: `[NATIVE_CHECKPOINT]\n${clipMultiline(entry.content, 8000)}`,
+      });
+      continue;
+    }
+    if (entry.type === 'USER_INPUT') {
+      const txt = clipMultiline(extractUserText(entry.content), 2400);
+      if (txt) {
+        blocks.push({ priority: 2, text: `[USER]\n${txt}` });
+      }
+      continue;
+    }
+    if (entry.type === 'PLANNER_RESPONSE') {
+      const tools = summarizeToolCallsForCompact(entry.tool_calls);
+      const resp = clipMultiline(extractAssistantText(entry), 3000);
+      if (tools) {
+        blocks.push({ priority: 1, text: `[TOOLS] ${tools}` });
+      }
+      if (resp) {
+        blocks.push({ priority: 2, text: `[ASSISTANT]\n${resp}` });
+      }
+    }
+  }
+
+  const trimmedCurrent = clipMultiline(currentUserInput, 2400);
+  if (trimmedCurrent) {
+    const lastBlock = blocks[blocks.length - 1];
+    const currentTag = `[USER]\n${trimmedCurrent}`;
+    if (!lastBlock || lastBlock.text !== currentTag) {
+      blocks.push({ priority: 3, text: `[PENDING_USER_REQUEST]\n${trimmedCurrent}` });
+    }
+  }
+
+  const joined = blocks.map((b) => b.text).join('\n\n');
+  if (joined.length <= maxChars) return joined;
+
+  const headKeep = Math.min(8, blocks.length);
+  const tailKeep = Math.min(24, Math.max(0, blocks.length - headKeep));
+  const selected = new Array(blocks.length).fill(false);
+  let total = 0;
+
+  const tryPick = (idx) => {
+    if (selected[idx]) return true;
+    const len = blocks[idx].text.length + 2;
+    if (total + len > maxChars) return false;
+    selected[idx] = true;
+    total += len;
+    return true;
+  };
+
+  for (let i = 0; i < headKeep; i += 1) tryPick(i);
+  for (let i = blocks.length - 1; i >= blocks.length - tailKeep; i -= 1) tryPick(i);
+  for (let i = headKeep; i < blocks.length - tailKeep; i += 1) {
+    if (blocks[i].priority >= 2) tryPick(i);
+  }
+  for (let i = headKeep; i < blocks.length - tailKeep; i += 1) {
+    if (blocks[i].priority === 1) tryPick(i);
+  }
+
+  const out = [];
+  let omitted = 0;
+  for (let i = 0; i < blocks.length; i += 1) {
+    if (selected[i]) {
+      if (omitted > 0) {
+        out.push(`[... ${omitted} earlier low-priority tool entries omitted ...]`);
+        omitted = 0;
+      }
+      out.push(blocks[i].text);
+    } else {
+      omitted += 1;
+    }
+  }
+  if (omitted > 0) {
+    out.push(`[... ${omitted} entries omitted ...]`);
+  }
+  return out.join('\n\n').slice(0, maxChars);
+}
+
+export function formatCompactedHandoffMarkdown({
+  conversationId,
+  chainId = '',
+  chainPath = '',
+  oldTitle = '',
+  triggerType = 'hot',
+  contextTokens = 0,
+  idleMinutes = 0,
+  summaryModel = '',
+  summaryBody = '',
+  currentUserInput = '',
+  nowIso = new Date().toISOString(),
+}) {
+  const lines = [
+    '# Conversation Compaction Handoff',
+    '',
+    '## Source',
+    `- Previous Conversation ID: ${conversationId}`,
+    `- Previous Title: ${oldTitle || '(untitled)'}`,
+    `- Trigger: ${triggerType} (context=${Math.round(contextTokens / 1000)}K, idle=${Math.round(idleMinutes)}m)`,
+    `- Compaction Mode: llm (${summaryModel || 'flash'})`,
+    `- Generated At: ${nowIso}`,
+  ];
+  if (chainId) lines.push(`- Chain ID: ${chainId}`);
+  if (chainPath) lines.push(`- Unified Local History: ${chainPath}`);
+  lines.push('');
+  lines.push(String(summaryBody || '').trim());
+  lines.push('');
+
+  const trimmedCurrent = clipMultiline(currentUserInput, 1200);
+  if (trimmedCurrent) {
+    lines.push('## Current Request');
+    lines.push(trimmedCurrent);
+    lines.push('');
+  }
+
+  let doc = lines.join('\n');
+  if (doc.length > MAX_HANDOFF_CHARS) {
+    doc = `${doc.slice(0, MAX_HANDOFF_CHARS - 24).trimEnd()}\n\n[truncated]\n`;
+  }
+  return doc;
+}
+
 export function buildHandoffMarkdown({
   conversationId,
+  chainId = '',
+  chainPath = '',
+  priorSummary = '',
   oldTitle = '',
   triggerType = 'hot',
   contextTokens = 0,
@@ -93,9 +277,18 @@ export function buildHandoffMarkdown({
     `- Previous Conversation ID: ${conversationId}`,
     `- Previous Title: ${oldTitle || '(untitled)'}`,
     `- Trigger: ${triggerType} (context=${Math.round(contextTokens / 1000)}K, idle=${Math.round(idleMinutes)}m)`,
+    `- Compaction Mode: local`,
     `- Generated At: ${nowIso}`,
-    '',
   ];
+  if (chainId) lines.push(`- Chain ID: ${chainId}`);
+  if (chainPath) lines.push(`- Unified Local History: ${chainPath}`);
+  lines.push('');
+
+  if (typeof priorSummary === 'string' && priorSummary.trim()) {
+    lines.push('## Prior Chain Summary');
+    lines.push(clipMultiline(priorSummary, 1600));
+    lines.push('');
+  }
 
   if (recentGoals.length > 0) {
     lines.push('## Recent User Goals');
@@ -122,8 +315,8 @@ export function buildHandoffMarkdown({
   }
 
   let doc = lines.join('\n');
-  if (doc.length > MAX_HANDOFF_CHARS) {
-    doc = `${doc.slice(0, MAX_HANDOFF_CHARS - 24).trimEnd()}\n\n[truncated]\n`;
+  if (doc.length > MAX_FALLBACK_HANDOFF_CHARS) {
+    doc = `${doc.slice(0, MAX_FALLBACK_HANDOFF_CHARS - 24).trimEnd()}\n\n[truncated]\n`;
   }
   return doc;
 }
@@ -137,13 +330,24 @@ export function writeHandoffFile({ pluginDataDir, conversationId, markdown }) {
   return filePath;
 }
 
-export function buildContinuationPrompt({ handoffPath, oldConversationId, oldTitle = '', currentUserInput = '' }) {
+export function buildContinuationPrompt({
+  handoffPath,
+  chainPath = '',
+  oldConversationId,
+  oldTitle = '',
+  currentUserInput = '',
+}) {
   const titlePart = oldTitle ? ` ("${oldTitle}")` : '';
   const userPart = String(currentUserInput || '').trim();
-  const header = [
+  const headerLines = [
     `This conversation continues previous conversation ${oldConversationId}${titlePart}.`,
-    `Read the compact local handoff summary first: ${handoffPath}`,
-    `Only inspect the previous conversation transcript if specific details are missing from the summary.`,
-  ].join('\n');
+    `Read the compaction handoff summary first: ${handoffPath}`,
+  ];
+  if (chainPath) {
+    headerLines.push(`Only inspect the unified local conversation history if specific verbatim details are missing from the summary: ${chainPath}`);
+  } else {
+    headerLines.push(`Only inspect the previous conversation transcript if specific details are missing from the summary.`);
+  }
+  const header = headerLines.join('\n');
   return userPart ? `${header}\n\n---\n\n${userPart}` : header;
 }

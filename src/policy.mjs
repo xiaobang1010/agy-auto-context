@@ -12,6 +12,9 @@ export function evaluateHandoff({
   if (!config?.enabled) {
     return { shouldHandoff: false, reason: 'disabled' };
   }
+  if (conversationId && state?.internalHelpers?.[conversationId]) {
+    return { shouldHandoff: false, reason: 'internal_helper' };
+  }
   if (rootConversationId && conversationId && conversationId !== rootConversationId) {
     return { shouldHandoff: false, reason: 'subagent' };
   }

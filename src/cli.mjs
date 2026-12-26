@@ -1,13 +1,21 @@
+import { existsSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { loadConfig, saveConfig } from './config.mjs';
-import { buildContinuationPrompt, buildHandoffMarkdown, writeHandoffFile } from './handoff.mjs';
-import { detectLocale, formatTitleCont } from './i18n.mjs';
-import { appendLedgerEntry, computeSavingsSummary, loadState, recordHandoffState } from './ledger.mjs';
+import { detectLocale } from './i18n.mjs';
+import { computeSavingsSummary, loadState } from './ledger.mjs';
 import { createConversationClient } from './ls_client.mjs';
-import { isValidConversationId, readJsonSafe, resolvePluginDataDir, resolveSafeTranscriptPath } from './paths.mjs';
+import {
+  isValidConversationId,
+  readJsonSafe,
+  resolveChainMarkdownPath,
+  resolvePluginDataDir,
+  resolveSafeTranscriptPath,
+} from './paths.mjs';
 import { classifyTriggerType } from './policy.mjs';
-import { bridgeInfoPath } from './sidecar.mjs';
+import { bridgeInfoPath, executeCompactedHandoff, executePendingCleanup } from './sidecar.mjs';
 import { analyzeEntries, parseTranscriptEntries, resolveEffectiveModel } from './transcript.mjs';
+
+const CLI_HANDOFF_TIMEOUT_MS = 85000;
 
 function parseArgs(argv) {
   const args = argv.slice(2);
@@ -39,6 +47,7 @@ export async function runCli({
   env = process.env,
   fetchImpl = globalThis.fetch,
   lsClientFactory = createConversationClient,
+  compactorOptions = {},
 } = {}) {
   const { command, flags } = parseArgs(argv);
   const pluginDataDir = resolvePluginDataDir(env);
@@ -53,6 +62,7 @@ export async function runCli({
       env,
     });
     let current = null;
+    let chainPath = '';
     if (conversationId && isValidConversationId(conversationId)) {
       const p = resolveSafeTranscriptPath({ conversationId, env });
       if (p) {
@@ -65,9 +75,14 @@ export async function runCli({
           plannerStepCount: m.plannerStepCount,
         };
       }
+      const chainId = state.chains[conversationId]?.chainId || '';
+      const candidate = chainId ? resolveChainMarkdownPath(pluginDataDir, chainId) : '';
+      if (candidate && existsSync(candidate)) {
+        chainPath = candidate;
+      }
     }
     const savings = computeSavingsSummary({ pluginDataDir, env });
-    return { ok: true, command: 'status', locale, config, current, savings };
+    return { ok: true, command: 'status', locale, config, current, chainPath, savings };
   }
 
   if (command === 'config') {
@@ -87,8 +102,54 @@ export async function runCli({
     if (Object.prototype.hasOwnProperty.call(flags, 'language')) {
       patch.language = flags.language;
     }
+    if (Object.prototype.hasOwnProperty.call(flags, 'compaction-model')) {
+      patch.compactionModel = flags['compaction-model'];
+    }
+    if (Object.prototype.hasOwnProperty.call(flags, 'old-session')) {
+      patch.oldSessionAction = flags['old-session'];
+    }
     const config = Object.keys(patch).length > 0 ? saveConfig(pluginDataDir, patch) : loadConfig(pluginDataDir);
     return { ok: true, command: 'config', config };
+  }
+
+  if (command === 'cleanup') {
+    const conversationId = flags.conversation || env.ANTIGRAVITY_CONVERSATION_ID || '';
+    if (!isValidConversationId(conversationId)) {
+      return { ok: false, command: 'cleanup', error: 'Invalid or missing conversation ID' };
+    }
+    const bridge = readJsonSafe(bridgeInfoPath(pluginDataDir), null);
+    if (bridge && bridge.port && bridge.token) {
+      try {
+        const res = await fetchImpl(`http://127.0.0.1:${bridge.port}/_internal/cleanup`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Bridge-Token': bridge.token,
+          },
+          body: JSON.stringify({ conversationId }),
+          signal: AbortSignal.timeout(6000),
+        });
+        const data = await res.json().catch(() => null);
+        if (res.ok && data) {
+          return { ...data, command: 'cleanup', via: 'sidecar' };
+        }
+      } catch {}
+    }
+    if (!env.ANTIGRAVITY_LS_ADDRESS || !env.ANTIGRAVITY_CSRF_TOKEN) {
+      return { ok: false, command: 'cleanup', error: 'Sidecar bridge and local ConversationService are unavailable' };
+    }
+    const client = lsClientFactory({
+      lsAddress: env.ANTIGRAVITY_LS_ADDRESS,
+      csrfToken: env.ANTIGRAVITY_CSRF_TOKEN,
+      fetchImpl,
+    });
+    const result = await executePendingCleanup({
+      pluginDataDir,
+      lsClient: client,
+      env,
+      conversationId,
+    });
+    return { ...result, command: 'cleanup', via: 'direct' };
   }
 
   if (command === 'handoff') {
@@ -114,16 +175,6 @@ export async function runCli({
       lastTranscriptModel: metrics.lastModel || '',
     });
 
-    const markdown = buildHandoffMarkdown({
-      conversationId,
-      triggerType,
-      contextTokens: metrics.contextTokens,
-      idleMinutes: metrics.idleMinutes,
-      entries,
-      currentUserInput,
-    });
-    const handoffPath = writeHandoffFile({ pluginDataDir, conversationId, markdown });
-
     const bridge = readJsonSafe(bridgeInfoPath(pluginDataDir), null);
     if (bridge && bridge.port && bridge.token) {
       try {
@@ -135,15 +186,15 @@ export async function runCli({
           },
           body: JSON.stringify({
             oldConversationId: conversationId,
+            transcriptPath: transcriptPath || '',
             triggerType,
             contextTokens: metrics.contextTokens,
             idleMinutes: metrics.idleMinutes,
             model: effectiveModel,
-            handoffPath,
             currentUserInput,
             locale,
           }),
-          signal: AbortSignal.timeout(6000),
+          signal: AbortSignal.timeout(CLI_HANDOFF_TIMEOUT_MS),
         });
         const data = await res.json().catch(() => null);
         if (res.ok && data?.ok && data?.newConversationId) {
@@ -153,7 +204,9 @@ export async function runCli({
             via: 'sidecar',
             newConversationId: data.newConversationId,
             newTitle: data.newTitle,
-            handoffPath,
+            handoffPath: data.handoffPath,
+            chainPath: data.chainPath,
+            summaryMode: data.summaryMode,
           };
         }
       } catch {}
@@ -164,7 +217,6 @@ export async function runCli({
         ok: false,
         command: 'handoff',
         error: 'Sidecar bridge and local ConversationService are unavailable',
-        handoffPath,
       };
     }
 
@@ -173,52 +225,32 @@ export async function runCli({
       csrfToken: env.ANTIGRAVITY_CSRF_TOKEN,
       fetchImpl,
     });
-    let oldConv = null;
-    try {
-      oldConv = await client.getConversation(conversationId);
-    } catch {}
-    const projectId = typeof oldConv?.metadata?.projectId === 'string' ? oldConv.metadata.projectId : (env.ANTIGRAVITY_PROJECT_ID || '');
-    const environmentId = typeof oldConv?.metadata?.environmentId === 'string' ? oldConv.metadata.environmentId : '';
-    const oldTitle = typeof oldConv?.annotations?.title === 'string' ? oldConv.annotations.title.trim() : '';
-    const newTitle = formatTitleCont(oldTitle, locale);
-    const prompt = buildContinuationPrompt({
-      handoffPath,
+
+    const result = await executeCompactedHandoff({
+      pluginDataDir,
+      lsClient: client,
+      env,
       oldConversationId: conversationId,
-      oldTitle,
-      currentUserInput,
-    });
-    const created = await client.createConversation({
-      projectId,
-      environmentId,
-      title: newTitle,
-      model: effectiveModel,
-      tags: ['dynamic-context-handoff'],
-      prompt,
-    });
-    const newConversationId = typeof created?.id === 'string' ? created.id : '';
-    if (!newConversationId) {
-      return { ok: false, command: 'handoff', error: 'CreateConversation returned no conversation id', handoffPath };
-    }
-    const nowMs = Date.now();
-    appendLedgerEntry(pluginDataDir, {
-      oldConversationId: conversationId,
-      newConversationId,
+      transcriptPath: transcriptPath || '',
       triggerType,
-      oldContextTokens: metrics.contextTokens,
+      contextTokens: metrics.contextTokens,
       idleMinutes: metrics.idleMinutes,
-      oldTitle,
-      newTitle,
-      createdAt: nowMs,
+      model: effectiveModel,
+      currentUserInput,
+      locale,
+      projectIdFallback: env.ANTIGRAVITY_PROJECT_ID || '',
+      compactorOptions,
     });
-    recordHandoffState(pluginDataDir, { oldConversationId: conversationId, newConversationId, nowMs });
 
     return {
       ok: true,
       command: 'handoff',
       via: 'direct',
-      newConversationId,
-      newTitle,
-      handoffPath,
+      newConversationId: result.newConversationId,
+      newTitle: result.newTitle,
+      handoffPath: result.handoffPath,
+      chainPath: result.chainPath,
+      summaryMode: result.summaryMode,
     };
   }
 

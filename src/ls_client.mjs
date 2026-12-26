@@ -37,7 +37,8 @@ export function createConversationClient({
 
   return {
     async getConversation(conversationId) {
-      return rpc('GetConversation', { conversationId });
+      const res = await rpc('GetConversation', { conversationId });
+      return res?.conversation || res;
     },
     async createConversation({ projectId = '', environmentId = '', title = '', model = '', tags = [], prompt = '' } = {}) {
       const payload = {};
@@ -57,6 +58,16 @@ export function createConversationClient({
       }
       const res = await rpc('CreateConversation', payload);
       return res?.conversation || res;
+    },
+    async archiveConversation(conversationId) {
+      const res = await rpc('UpdateConversation', {
+        conversationId,
+        annotations: { archived: true },
+      });
+      return res?.conversation || res;
+    },
+    async deleteConversation(conversationId) {
+      return rpc('DeleteConversation', { conversationId });
     },
   };
 }

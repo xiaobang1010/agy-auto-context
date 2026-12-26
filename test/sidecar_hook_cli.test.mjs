@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { runCli } from '../src/cli.mjs';
-import { loadConfig } from '../src/config.mjs';
+import { loadConfig, saveConfig } from '../src/config.mjs';
 import { runPreInvocationHook } from '../src/hook.mjs';
 import { loadState } from '../src/ledger.mjs';
 import { bridgeInfoPath, startSidecar } from '../src/sidecar.mjs';
@@ -47,8 +47,12 @@ test('sidecar: enforces dual-token auth, SafeContentFrame HTML, locale sync, and
   writeSampleTranscript(appData, convId, { contextInput: 12000, cacheRead: 180000, tsIso });
 
   const createCalls = [];
+  const deleteCalls = [];
   const mockLsClient = {
     async getConversation(id) {
+      if (id === '99999999-9999-9999-9999-999999999999') {
+        return { id, state: { runState: 'RUN_STATE_IDLE' } };
+      }
       return {
         id,
         metadata: { projectId: 'proj-1', environmentId: 'env-1' },
@@ -57,7 +61,14 @@ test('sidecar: enforces dual-token auth, SafeContentFrame HTML, locale sync, and
     },
     async createConversation(payload) {
       createCalls.push(payload);
+      if (Array.isArray(payload.tags) && payload.tags.includes('dynamic-context-summarizer')) {
+        return { id: '99999999-9999-9999-9999-999999999999' };
+      }
       return { id: '22222222-2222-2222-2222-222222222222' };
+    },
+    async deleteConversation(id) {
+      deleteCalls.push(id);
+      return {};
     },
   };
 
@@ -68,6 +79,14 @@ test('sidecar: enforces dual-token auth, SafeContentFrame HTML, locale sync, and
     pluginDataDir: pluginData,
     lsClient: mockLsClient,
     env,
+    compactorOptions: {
+      pollIntervalMs: 10,
+      timeoutMs: 2000,
+      readHelperReplyFn: () => ({
+        text: '## 1. Core Goal & User Requirements\nRefactor layout components cleanly with full context preserved across sessions.',
+        usage: { inputTokens: 8000 },
+      }),
+    },
     registerSignals: false,
   });
 
@@ -152,10 +171,27 @@ test('sidecar: enforces dual-token auth, SafeContentFrame HTML, locale sync, and
     const handoffData = await handoffRes.json();
     assert.equal(handoffData.newConversationId, '22222222-2222-2222-2222-222222222222');
     assert.equal(handoffData.newTitle, 'DarwinADE 桌面壳（续）');
-    assert.equal(createCalls.length, 1);
-    assert.equal(createCalls[0].projectId, 'proj-1');
-    assert.equal(createCalls[0].environmentId, 'env-1');
-    assert.equal(createCalls[0].model, 'gemini-4-neon-high');
+    assert.equal(handoffData.summaryMode, 'llm:flash');
+    assert.equal(existsSync(handoffData.chainPath), true);
+    assert.ok(readFileSync(handoffData.handoffPath, 'utf-8').includes('Refactor layout components cleanly'));
+    assert.equal(createCalls.length, 2);
+    assert.equal(createCalls[0].projectId, undefined);
+    assert.equal(createCalls[0].model, 'flash');
+    assert.equal(createCalls[1].projectId, 'proj-1');
+    assert.equal(createCalls[1].environmentId, 'env-1');
+    assert.equal(createCalls[1].model, 'gemini-4-neon-high');
+    assert.deepEqual(deleteCalls, ['99999999-9999-9999-9999-999999999999']);
+
+    const newStateRes = await fetch(`${base}/api/state?conversationId=22222222-2222-2222-2222-222222222222`, {
+      headers: { 'X-Sidecar-Token': uiToken },
+    });
+    assert.equal(newStateRes.status, 200);
+    const newStateJson = await newStateRes.json();
+    assert.equal(newStateJson.chainPath, handoffData.chainPath);
+    await new Promise((r) => setTimeout(r, 60));
+    assert.deepEqual(deleteCalls, ['99999999-9999-9999-9999-999999999999', convId]);
+    assert.equal(existsSync(handoffData.chainPath), true);
+    assert.equal(loadState(pluginData).pendingCleanup['22222222-2222-2222-2222-222222222222'], undefined);
   } finally {
     await handle.close();
     assert.equal(existsSync(bridgeInfoPath(pluginData)), false);
@@ -183,7 +219,10 @@ test('hook and cli: terminates on threshold, stays on repeat message, and fails 
     ANTIGRAVITY_CONVERSATION_ID: convId,
   };
 
+  saveConfig(pluginData, { compactionModel: 'local', oldSessionAction: 'delete' });
+
   let createdCount = 0;
+  const deletedConvs = [];
   const mockLsClient = {
     async getConversation(id) {
       return { id, metadata: { projectId: '' }, annotations: { title: 'Cold Session' } };
@@ -193,6 +232,10 @@ test('hook and cli: terminates on threshold, stays on repeat message, and fails 
       assert.equal(payload.environmentId, '');
       assert.equal(payload.model, 'gemini-4-neon-high');
       return { id: `44444444-4444-4444-4444-44444444444${createdCount}` };
+    },
+    async deleteConversation(id) {
+      deletedConvs.push(id);
+      return {};
     },
   };
 
@@ -238,18 +281,47 @@ test('hook and cli: terminates on threshold, stays on repeat message, and fails 
     });
     assert.deepEqual(stay, {});
     assert.equal(createdCount, 1);
+    assert.deepEqual(deletedConvs, []);
+
+    const newConvId = '44444444-4444-4444-4444-444444444441';
+    const newTxPath = writeSampleTranscript(appData, newConvId, {
+      contextInput: 15000,
+      cacheRead: 0,
+      tsIso: new Date(nowMs + 10000).toISOString(),
+      model: 'gemini-4-neon-high',
+    });
+    const followUpInNew = await runPreInvocationHook({
+      stdinPayload: {
+        conversationId: newConvId,
+        rootConversationId: newConvId,
+        invocationNum: 0,
+        lastUserInput: 'Follow up in new window',
+        modelName: 'auto',
+        transcriptPath: newTxPath,
+      },
+      env,
+      nowMs: nowMs + 90000,
+    });
+    assert.deepEqual(followUpInNew, {});
+    assert.deepEqual(deletedConvs, [convId]);
 
     const cliStatus = await runCli({ argv: ['node', 'cli.mjs', 'status'], env });
     assert.equal(cliStatus.ok, true);
     assert.equal(cliStatus.current.contextTokens, 150000);
 
-    const cliCfg = await runCli({ argv: ['node', 'cli.mjs', 'config', '--hot-max-k', '280'], env });
+    const cliCfg = await runCli({
+      argv: ['node', 'cli.mjs', 'config', '--hot-max-k', '280', '--compaction-model', 'local', '--old-session', 'delete'],
+      env,
+    });
     assert.equal(cliCfg.ok, true);
     assert.equal(cliCfg.config.hotMaxContextK, 280);
+    assert.equal(cliCfg.config.compactionModel, 'local');
+    assert.equal(cliCfg.config.oldSessionAction, 'delete');
 
     const cliHandoff = await runCli({ argv: ['node', 'cli.mjs', 'handoff', '--prompt', 'Manual next'], env });
     assert.equal(cliHandoff.ok, true);
     assert.equal(cliHandoff.via, 'sidecar');
+    assert.equal(existsSync(cliHandoff.chainPath), true);
     assert.equal(createdCount, 2);
   } finally {
     await handle.close();

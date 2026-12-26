@@ -8,12 +8,17 @@ export const CONFIG_LIMITS = Object.freeze({
   coldMinContextK: { min: 50, max: 2000 },
 });
 
+export const COMPACTION_MODELS = Object.freeze(['flash', 'pro', 'same', 'flash_lite', 'local']);
+export const OLD_SESSION_ACTIONS = Object.freeze(['delete', 'archive', 'keep']);
+
 export const DEFAULT_CONFIG = Object.freeze({
   enabled: true,
   hotMaxContextK: 300,
   coldIdleMinutes: 45,
   coldMinContextK: 100,
   language: 'auto',
+  compactionModel: 'flash',
+  oldSessionAction: 'delete',
 });
 
 function parseFiniteNumber(val) {
@@ -66,6 +71,30 @@ export function validateConfig(input, { partial = false, base = DEFAULT_CONFIG }
     }
   }
 
+  if (Object.prototype.hasOwnProperty.call(input, 'compactionModel')) {
+    const rawModel = typeof input.compactionModel === 'string' ? input.compactionModel.trim().toLowerCase() : '';
+    if (!COMPACTION_MODELS.includes(rawModel)) {
+      return {
+        ok: false,
+        code: 'INVALID_COMPACTION_MODEL',
+        error: `compactionModel must be one of: ${COMPACTION_MODELS.join(', ')}`,
+      };
+    }
+    merged.compactionModel = rawModel;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(input, 'oldSessionAction')) {
+    const rawAction = typeof input.oldSessionAction === 'string' ? input.oldSessionAction.trim().toLowerCase() : '';
+    if (!OLD_SESSION_ACTIONS.includes(rawAction)) {
+      return {
+        ok: false,
+        code: 'INVALID_OLD_SESSION_ACTION',
+        error: `oldSessionAction must be one of: ${OLD_SESSION_ACTIONS.join(', ')}`,
+      };
+    }
+    merged.oldSessionAction = rawAction;
+  }
+
   if (merged.coldMinContextK > merged.hotMaxContextK) {
     return {
       ok: false,
@@ -104,6 +133,14 @@ export function loadConfig(pluginDataDir) {
   if (typeof raw.language === 'string') {
     const t = raw.language.trim();
     safe.language = t === 'auto' ? 'auto' : (normalizeLocale(t) || 'auto');
+  }
+  if (typeof raw.compactionModel === 'string') {
+    const m = raw.compactionModel.trim().toLowerCase();
+    if (COMPACTION_MODELS.includes(m)) safe.compactionModel = m;
+  }
+  if (typeof raw.oldSessionAction === 'string') {
+    const a = raw.oldSessionAction.trim().toLowerCase();
+    if (OLD_SESSION_ACTIONS.includes(a)) safe.oldSessionAction = a;
   }
   return safe;
 }

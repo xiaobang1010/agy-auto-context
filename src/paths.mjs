@@ -99,6 +99,24 @@ export function resolveHandoffPath(pluginDataDir, conversationId) {
   return target;
 }
 
+export function resolveChainMarkdownPath(pluginDataDir, chainId) {
+  if (!pluginDataDir || !isValidConversationId(chainId)) return null;
+  const dir = resolve(pluginDataDir, 'chains');
+  const safeName = `${chainId.replace(/\//g, '_')}.md`;
+  const target = resolve(dir, safeName);
+  if (!isPathWithin(dir, target)) return null;
+  return target;
+}
+
+export function resolveChainJsonlPath(pluginDataDir, chainId) {
+  if (!pluginDataDir || !isValidConversationId(chainId)) return null;
+  const dir = resolve(pluginDataDir, 'chains');
+  const safeName = `${chainId.replace(/\//g, '_')}.jsonl`;
+  const target = resolve(dir, safeName);
+  if (!isPathWithin(dir, target)) return null;
+  return target;
+}
+
 export function ensureDir(dirPath) {
   mkdirSync(dirPath, { recursive: true });
 }
