@@ -1,0 +1,19 @@
+{
+  "command": "node",
+  "args": ["index.mjs"],
+  "restart_policy": "always",
+  "display_name": "Dynamic Context",
+  "description": "Manages automatic continuation handoffs and serves the Dynamic Context status panel.",
+  "has_web_ui": true,
+  "ui_config": {
+    "display_name": "Dynamic Context",
+    "views": [
+      {
+        "path": "/",
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE",
+        "title": "Dynamic Context",
+        "show_in_toolbar": true
+      }
+    ]
+  }
+}

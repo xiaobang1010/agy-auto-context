@@ -1,0 +1,62 @@
+export function createConversationClient({
+  lsAddress = process.env.ANTIGRAVITY_LS_ADDRESS || '',
+  csrfToken = process.env.ANTIGRAVITY_CSRF_TOKEN || '',
+  fetchImpl = globalThis.fetch,
+  timeoutMs = 6000,
+} = {}) {
+  async function rpc(method, body) {
+    if (!lsAddress || !csrfToken) {
+      throw new Error('Missing language server address or CSRF token');
+    }
+    const url = `http://${lsAddress}/product.v1.ConversationService/${method}`;
+    const res = await fetchImpl(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Connect-Protocol-Version': '1',
+        'x-antigravity-csrf-token': csrfToken,
+      },
+      body: JSON.stringify(body || {}),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const text = await res.text();
+    let json = {};
+    if (text.trim()) {
+      try {
+        json = JSON.parse(text);
+      } catch {
+        json = { raw: text };
+      }
+    }
+    if (!res.ok) {
+      const msg = json?.message || json?.error || `HTTP ${res.status}`;
+      throw new Error(`ConversationService/${method} failed: ${msg}`);
+    }
+    return json;
+  }
+
+  return {
+    async getConversation(conversationId) {
+      return rpc('GetConversation', { conversationId });
+    },
+    async createConversation({ projectId = '', environmentId = '', title = '', model = '', tags = [], prompt = '' } = {}) {
+      const payload = {};
+      if (projectId) {
+        payload.projectId = projectId;
+        if (environmentId) payload.environmentId = environmentId;
+      }
+      if (title) payload.title = title;
+      if (model && String(model).trim().toLowerCase() !== 'auto') {
+        payload.model = String(model).trim();
+      }
+      if (Array.isArray(tags) && tags.length > 0) {
+        payload.tags = tags;
+      }
+      if (prompt) {
+        payload.prompt = [{ text: prompt }];
+      }
+      const res = await rpc('CreateConversation', payload);
+      return res?.conversation || res;
+    },
+  };
+}

@@ -1,0 +1,14 @@
+{
+  "name": "agy-auto-context",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "description": "Dynamic Context plugin for Antigravity",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "install:local": "node ./scripts/install-local.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

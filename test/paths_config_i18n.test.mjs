@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { DEFAULT_CONFIG, loadConfig, saveConfig, validateConfig } from '../src/config.mjs';
+import {
+  MESSAGES,
+  SUPPORTED_LOCALES,
+  detectLocale,
+  formatNoticeMarkdown,
+  formatTitleCont,
+  normalizeLocale,
+} from '../src/i18n.mjs';
+import {
+  isValidConversationId,
+  readJsonSafe,
+  resolveHandoffPath,
+  resolvePluginDataDir,
+  resolveSafeTranscriptPath,
+  writeJsonAtomic,
+} from '../src/paths.mjs';
+
+const EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
+
+test('paths: rejects traversal and resolves transcripts dynamically under brain root', () => {
+  const root = mkdtempSync(join(tmpdir(), 'dynctx-paths-'));
+  try {
+    const appData = join(root, 'appdata');
+    const pluginData = join(root, 'pdata');
+    const convId = 'a826b480-7744-42b5-b952-46f42c2e8fb5';
+    const logsDir = join(appData, 'brain', convId, '.system_generated', 'logs');
+    mkdirSync(logsDir, { recursive: true });
+    const transcriptFile = join(logsDir, 'transcript.jsonl');
+    writeFileSync(transcriptFile, '{}\n', 'utf-8');
+
+    const outsideFile = join(root, 'secret.jsonl');
+    writeFileSync(outsideFile, '{}\n', 'utf-8');
+
+    const env = { ANTIGRAVITY_APP_DATA_DIR: appData, PLUGIN_DATA: pluginData };
+    assert.equal(resolvePluginDataDir(env), pluginData);
+    assert.equal(isValidConversationId(convId), true);
+    assert.equal(isValidConversationId('../escape'), false);
+    assert.equal(isValidConversationId('..\\escape'), false);
+    assert.equal(isValidConversationId('v1/realm/actor/leaf-1'), true);
+
+    assert.equal(resolveSafeTranscriptPath({ conversationId: convId, env }), transcriptFile);
+    assert.equal(resolveSafeTranscriptPath({ explicitPath: transcriptFile, env }), transcriptFile);
+    assert.equal(resolveSafeTranscriptPath({ explicitPath: outsideFile, env }), null);
+    assert.equal(resolveSafeTranscriptPath({ conversationId: '../escape', env }), null);
+    assert.equal(resolveHandoffPath(pluginData, '../escape'), null);
+    assert.ok(resolveHandoffPath(pluginData, convId)?.endsWith(`${convId}.md`));
+
+    const atomicFile = join(pluginData, 'sample.json');
+    writeJsonAtomic(atomicFile, { ok: true, count: 2 });
+    assert.deepEqual(readJsonSafe(atomicFile, null), { ok: true, count: 2 });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('config: validates ranges, cross-field bounds, and atomic persistence', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dynctx-cfg-'));
+  try {
+    assert.deepEqual(loadConfig(dir), DEFAULT_CONFIG);
+
+    const saved = saveConfig(dir, { hotMaxContextK: 260, coldIdleMinutes: 30, coldMinContextK: 120, enabled: false });
+    assert.equal(saved.hotMaxContextK, 260);
+    assert.equal(saved.coldIdleMinutes, 30);
+    assert.equal(saved.coldMinContextK, 120);
+    assert.equal(saved.enabled, false);
+    assert.deepEqual(loadConfig(dir), saved);
+
+    const lowHot = validateConfig({ hotMaxContextK: 80 }, { partial: true });
+    assert.equal(lowHot.ok, false);
+    assert.equal(lowHot.code, 'OUT_OF_RANGE');
+
+    const lowIdle = validateConfig({ coldIdleMinutes: 5 }, { partial: true });
+    assert.equal(lowIdle.ok, false);
+
+    const lowMin = validateConfig({ coldMinContextK: 30 }, { partial: true });
+    assert.equal(lowMin.ok, false);
+
+    const inverted = validateConfig({ hotMaxContextK: 150, coldMinContextK: 180 }, { partial: true });
+    assert.equal(inverted.ok, false);
+    assert.equal(inverted.code, 'INVALID_RANGE');
+
+    assert.throws(() => saveConfig(dir, { hotMaxContextK: 110, coldMinContextK: 120 }), /cannot exceed/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('i18n: covers all 30 locales with zero emoji, clean product copy, and conversation links', () => {
+  assert.equal(SUPPORTED_LOCALES.length, 30);
+  const requiredKeys = Object.keys(MESSAGES.en);
+
+  for (const locale of SUPPORTED_LOCALES) {
+    const dict = MESSAGES[locale];
+    assert.ok(dict, `Missing locale dictionary for ${locale}`);
+    for (const key of requiredKeys) {
+      const val = dict[key];
+      assert.equal(typeof val, 'string', `Missing key ${key} in ${locale}`);
+      assert.ok(val.length > 0, `Empty key ${key} in ${locale}`);
+      assert.equal(EMOJI_RE.test(val), false, `Emoji found in ${locale}.${key}`);
+      assert.equal(val.includes('agy-auto-context'), false, `Slug exposed in ${locale}.${key}`);
+      assert.equal(val.includes('上下文省流'), false, `Rejected name in ${locale}.${key}`);
+      assert.equal(val.includes('阈值设置'), false, `Rejected settings label in ${locale}.${key}`);
+    }
+  }
+
+  assert.equal(normalizeLocale('zh_Hans_CN'), 'zh-CN');
+  assert.equal(normalizeLocale('zh-Hant-HK'), 'zh-TW');
+  assert.equal(normalizeLocale('es-MX'), 'es-419');
+  assert.equal(normalizeLocale('pt'), 'pt-BR');
+  assert.equal(normalizeLocale('tl-PH'), 'fil');
+  assert.equal(normalizeLocale('xx-UNKNOWN'), null);
+
+  assert.equal(detectLocale({ configLanguage: 'auto', detectedLocale: 'ja' }), 'ja');
+  assert.equal(detectLocale({ configLanguage: 'fr', detectedLocale: 'ja' }), 'fr');
+  assert.equal(detectLocale({ configLanguage: 'xx-BAD', detectedLocale: 'ja' }), 'en');
+
+  assert.equal(formatTitleCont('DarwinADE 桌面壳', 'zh-CN'), 'DarwinADE 桌面壳（续）');
+  assert.equal(formatTitleCont('DarwinADE 桌面壳（续）', 'zh-CN'), 'DarwinADE 桌面壳（续）');
+  assert.equal(formatTitleCont('', 'zh-CN'), '新会话');
+  assert.equal(formatTitleCont('', 'en'), 'New conversation');
+
+  const md = formatNoticeMarkdown({
+    locale: 'zh-CN',
+    triggerType: 'hot',
+    contextTokens: 312000,
+    idleMinutes: 5,
+    newTitle: 'DarwinADE 桌面壳（续）',
+    newConversationId: '11111111-2222-3333-4444-555555555555',
+  });
+  const lines = md.split('\n\n');
+  assert.equal(lines.length, 2);
+  assert.equal(lines[0], '动态上下文 · 上下文已达 312K，已自动续接至新会话');
+  assert.equal(lines[1], '### [**DarwinADE 桌面壳（续） →**](conversation://11111111-2222-3333-4444-555555555555)');
+  assert.equal(EMOJI_RE.test(md), false);
+});

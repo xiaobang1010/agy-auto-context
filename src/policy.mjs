@@ -1,0 +1,104 @@
+export function evaluateHandoff({
+  conversationId = '',
+  rootConversationId = '',
+  invocationNum = 0,
+  lastUserInput = '',
+  hasAttachment = false,
+  config,
+  metrics,
+  state,
+  nowMs = Date.now(),
+} = {}) {
+  if (!config?.enabled) {
+    return { shouldHandoff: false, reason: 'disabled' };
+  }
+  if (rootConversationId && conversationId && conversationId !== rootConversationId) {
+    return { shouldHandoff: false, reason: 'subagent' };
+  }
+  if (Number(invocationNum) > 0) {
+    return { shouldHandoff: false, reason: 'mid_turn' };
+  }
+  if (typeof lastUserInput === 'string' && lastUserInput.trim().startsWith('/')) {
+    return { shouldHandoff: false, reason: 'slash_command' };
+  }
+  if (hasAttachment) {
+    return { shouldHandoff: false, reason: 'has_attachment' };
+  }
+  if (state?.handoffTargets?.[conversationId] && (metrics?.plannerStepCount || 0) === 0) {
+    return { shouldHandoff: false, reason: 'handoff_target_first_turn' };
+  }
+  if (!metrics || !metrics.plannerStepCount || !metrics.lastAssistantTimestampMs) {
+    return { shouldHandoff: false, reason: 'no_prior_model_step' };
+  }
+
+  const contextTokens = Number(metrics.contextTokens) || 0;
+  const hotLimitTokens = Number(config.hotMaxContextK) * 1000;
+  const coldMinTokens = Number(config.coldMinContextK) * 1000;
+  const coldIdleMinutes = Number(config.coldIdleMinutes);
+
+  const prior = state?.handedOff?.[conversationId] || null;
+  const anchorMs = prior
+    ? Math.max(metrics.lastAssistantTimestampMs, Number(prior.handedOffAt) || 0)
+    : metrics.lastAssistantTimestampMs;
+  const effectiveIdleMinutes = Math.max(0, (nowMs - anchorMs) / 60000);
+
+  if (prior) {
+    if (effectiveIdleMinutes >= coldIdleMinutes && contextTokens >= coldMinTokens) {
+      return {
+        shouldHandoff: true,
+        triggerType: 'cold',
+        contextTokens,
+        idleMinutes: effectiveIdleMinutes,
+      };
+    }
+    return {
+      shouldHandoff: false,
+      reason: 'already_handed_off_stay',
+      contextTokens,
+      idleMinutes: effectiveIdleMinutes,
+    };
+  }
+
+  if (effectiveIdleMinutes >= coldIdleMinutes && contextTokens >= coldMinTokens) {
+    return {
+      shouldHandoff: true,
+      triggerType: 'cold',
+      contextTokens,
+      idleMinutes: effectiveIdleMinutes,
+    };
+  }
+
+  if (contextTokens >= hotLimitTokens) {
+    return {
+      shouldHandoff: true,
+      triggerType: 'hot',
+      contextTokens,
+      idleMinutes: effectiveIdleMinutes,
+    };
+  }
+
+  return {
+    shouldHandoff: false,
+    reason: 'below_threshold',
+    contextTokens,
+    idleMinutes: effectiveIdleMinutes,
+  };
+}
+
+export function classifyTriggerType({ idleMinutes = 0, config } = {}) {
+  return Number(idleMinutes) >= Number(config?.coldIdleMinutes || 45) ? 'cold' : 'hot';
+}
+
+export function shouldEmitFallbackReminder({
+  conversationId = '',
+  lastAssistantTimestampMs = 0,
+  state,
+  coldIdleMinutes = 45,
+  nowMs = Date.now(),
+} = {}) {
+  const prior = state?.reminded?.[conversationId];
+  if (!prior || !prior.remindedAt) return true;
+  const anchorMs = Math.max(Number(lastAssistantTimestampMs) || 0, Number(prior.remindedAt) || 0);
+  const elapsedMin = Math.max(0, (nowMs - anchorMs) / 60000);
+  return elapsedMin >= Number(coldIdleMinutes);
+}

@@ -1,0 +1,11 @@
+{
+  "dynamic-context": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./src/hook.mjs",
+        "timeout": 10
+      }
+    ]
+  }
+}

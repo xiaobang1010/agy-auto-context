@@ -1,0 +1,13 @@
+{
+  "name": "dynamic-context",
+  "displayName": "Dynamic Context",
+  "version": "1.0.0",
+  "logo": "assets/logo.svg",
+  "description": "Automatically continues long or cold-cache conversations in a fresh session with a compact local handoff summary and live cache metrics.",
+  "repository": "https://github.com/xiaobang1010/agy-auto-context",
+  "suggestedPrompts": [
+    "Show my current Dynamic Context cache status and token savings",
+    "Update Dynamic Context thresholds to 250K max and 30 minutes idle",
+    "Hand off this conversation to a fresh continuation session now"
+  ]
+}

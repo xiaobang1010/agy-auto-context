@@ -1,0 +1,136 @@
+import { existsSync, readFileSync } from 'node:fs';
+
+const USER_REQUEST_RE = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/i;
+const UPLOADED_HINT_RE = /The user has uploaded \d+ (?:image|file|attachment)/i;
+
+export function parseTranscriptEntries(filePath) {
+  if (!filePath || !existsSync(filePath)) return [];
+  let raw = '';
+  try {
+    raw = readFileSync(filePath, 'utf-8');
+  } catch {
+    return [];
+  }
+  if (!raw) return [];
+  const entries = [];
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const obj = JSON.parse(trimmed);
+      if (obj && typeof obj === 'object') entries.push(obj);
+    } catch {}
+  }
+  return entries;
+}
+
+export function extractUserText(rawContent) {
+  if (typeof rawContent !== 'string') return '';
+  const m = USER_REQUEST_RE.exec(rawContent);
+  if (m) return m[1].trim();
+  return rawContent.trim();
+}
+
+export function hasAttachmentInEntry(entry) {
+  if (!entry || typeof entry !== 'object') return false;
+  if (Array.isArray(entry.media) && entry.media.length > 0) return true;
+  if (Array.isArray(entry.attachments) && entry.attachments.length > 0) return true;
+  if (typeof entry.content === 'string' && UPLOADED_HINT_RE.test(entry.content)) return true;
+  return false;
+}
+
+function parseTimestampMs(entry) {
+  const candidates = [entry?.completed_at, entry?.updated_at, entry?.created_at, entry?.timestamp];
+  for (const val of candidates) {
+    if (typeof val === 'number' && Number.isFinite(val)) return val;
+    if (typeof val === 'string' && val.trim()) {
+      const parsed = Date.parse(val);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+  }
+  return 0;
+}
+
+function toNonNegNumber(val) {
+  const n = Number(val);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+export function analyzeEntries(entries, { nowMs = Date.now() } = {}) {
+  const plannerSteps = [];
+  let totalInputTokens = 0;
+  let totalCacheReadTokens = 0;
+  let latestUserEntry = null;
+
+  for (const entry of entries) {
+    if (!entry || typeof entry !== 'object') continue;
+    if (entry.type === 'USER_INPUT') {
+      latestUserEntry = entry;
+      continue;
+    }
+    const isPlanner = entry.type === 'PLANNER_RESPONSE' || (entry.source === 'MODEL' && (
+      Object.prototype.hasOwnProperty.call(entry, 'input_tokens') ||
+      Object.prototype.hasOwnProperty.call(entry, 'cache_read_tokens')
+    ));
+    if (!isPlanner) continue;
+
+    const inputTokens = toNonNegNumber(entry.input_tokens);
+    const cacheReadTokens = toNonNegNumber(entry.cache_read_tokens);
+    const outputTokens = toNonNegNumber(entry.output_tokens);
+    const contextTokens = inputTokens + cacheReadTokens;
+    if (contextTokens <= 0) continue;
+
+    totalInputTokens += inputTokens;
+    totalCacheReadTokens += cacheReadTokens;
+    plannerSteps.push({
+      stepIndex: Number(entry.step_index) || plannerSteps.length,
+      timestampMs: parseTimestampMs(entry),
+      model: typeof entry.model === 'string' ? entry.model.trim() : '',
+      inputTokens,
+      cacheReadTokens,
+      outputTokens,
+      contextTokens,
+    });
+  }
+
+  const latestPlanner = plannerSteps.length > 0 ? plannerSteps[plannerSteps.length - 1] : null;
+  const totalAllInput = totalInputTokens + totalCacheReadTokens;
+  const cacheHitRate = totalAllInput > 0 ? totalCacheReadTokens / totalAllInput : null;
+  const latestCacheHitRate = latestPlanner && latestPlanner.contextTokens > 0
+    ? latestPlanner.cacheReadTokens / latestPlanner.contextTokens
+    : null;
+  const lastAssistantTimestampMs = latestPlanner?.timestampMs || 0;
+  const idleMinutes = lastAssistantTimestampMs > 0
+    ? Math.max(0, (nowMs - lastAssistantTimestampMs) / 60000)
+    : 0;
+
+  return {
+    plannerSteps,
+    plannerStepCount: plannerSteps.length,
+    contextTokens: latestPlanner?.contextTokens || 0,
+    totalInputTokens,
+    totalCacheReadTokens,
+    cacheHitRate,
+    latestCacheHitRate,
+    lastAssistantTimestampMs,
+    lastModel: latestPlanner?.model || '',
+    idleMinutes,
+    latestUserInput: latestUserEntry ? {
+      text: extractUserText(latestUserEntry.content),
+      hasAttachment: hasAttachmentInEntry(latestUserEntry),
+      timestampMs: parseTimestampMs(latestUserEntry),
+    } : null,
+  };
+}
+
+export function analyzeTranscript(filePath, options = {}) {
+  return analyzeEntries(parseTranscriptEntries(filePath), options);
+}
+
+export function resolveEffectiveModel({ stdinModelName = '', lastTranscriptModel = '' } = {}) {
+  const fromStdin = typeof stdinModelName === 'string' ? stdinModelName.trim() : '';
+  if (fromStdin && fromStdin.toLowerCase() !== 'auto') return fromStdin;
+  const fromTranscript = typeof lastTranscriptModel === 'string' ? lastTranscriptModel.trim() : '';
+  if (fromTranscript && fromTranscript.toLowerCase() !== 'auto') return fromTranscript;
+  return '';
+}
