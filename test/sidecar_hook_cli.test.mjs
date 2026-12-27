@@ -109,6 +109,8 @@ test('sidecar: enforces dual-token auth, SafeContentFrame HTML, locale sync, and
     assert.equal(html.includes('cdn.'), false);
     assert.equal(html.includes('__ANTIGRAVITY_SIDECAR_CONFIG__'), true);
     assert.equal(html.includes('__ANTIGRAVITY_SIDECAR_SEARCH__'), true);
+    assert.equal(html.includes('id="hero-card" class="card hero hidden"'), true);
+    assert.equal(html.includes('noActiveSession'), true);
     assert.equal(html.includes('visibilitychange'), true);
     assert.equal(html.includes('beforeunload'), true);
     assert.equal(html.includes('agy-auto-context'), false);
