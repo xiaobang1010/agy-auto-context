@@ -332,13 +332,82 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     font-size: 10.5px;
   }
   .hist-tag.current { border-color: var(--success); color: var(--success); }
-  .hist-items { padding: 10px 14px; display: flex; flex-direction: column; gap: 10px; }
-  .hist-msg { display: flex; flex-direction: column; gap: 3px; }
+  .hist-items { padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; }
+  .hist-msg {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border);
+  }
+  .hist-msg:last-child { padding-bottom: 0; border-bottom: 0; }
+  .hist-msg.user {
+    background: var(--background);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 9px 12px;
+  }
   .hist-role { font-size: 11px; font-weight: 600; color: var(--muted-foreground); }
   .hist-role.user { color: var(--primary); }
-  .hist-body { font-size: 12px; white-space: pre-wrap; word-break: break-word; color: var(--foreground); }
-  .hist-tools { font-size: 11px; color: var(--muted-foreground); }
+  .hist-body { font-size: 12.5px; line-height: 1.6; word-break: break-word; color: var(--foreground); display: flex; flex-direction: column; gap: 6px; }
+  .hist-tools { font-size: 11px; color: var(--muted-foreground); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
   .hist-empty { padding: 18px; text-align: center; font-size: 12px; color: var(--muted-foreground); }
+  .hist-match-badge {
+    margin-left: auto;
+    font-size: 11px;
+    color: var(--primary);
+    font-variant-numeric: tabular-nums;
+  }
+  .md-p { margin: 0; }
+  .md-h { font-weight: 650; color: var(--foreground); margin-top: 4px; line-height: 1.4; }
+  .md-h1 { font-size: 14px; }
+  .md-h2 { font-size: 13.5px; }
+  .md-h3, .md-h4 { font-size: 12.5px; }
+  .md-ul, .md-ol { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; }
+  .md-quote {
+    margin: 0;
+    padding: 4px 10px;
+    border-left: 2px solid var(--primary);
+    background: var(--background);
+    border-radius: 0 6px 6px 0;
+    color: var(--muted-foreground);
+  }
+  .md-hr { border: 0; border-top: 1px solid var(--border); margin: 4px 0; }
+  .md-pre {
+    margin: 0;
+    padding: 8px 10px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: var(--background);
+    overflow-x: auto;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11.5px;
+    line-height: 1.5;
+    white-space: pre;
+  }
+  .md-code {
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    background: var(--background);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11.5px;
+  }
+  .md-link { color: var(--primary); text-decoration: underline; text-underline-offset: 2px; }
+  .md-ref {
+    padding: 0 4px;
+    border-radius: 4px;
+    background: var(--background);
+    border: 1px solid var(--border);
+    color: var(--primary);
+    font-size: 11.5px;
+  }
+  .md-hl {
+    background: rgba(245, 158, 11, 0.32);
+    color: var(--foreground);
+    padding: 0 2px;
+    border-radius: 3px;
+  }
   .hidden { display: none !important; }
   @media (max-width: 400px) {
     .wrap { padding: 16px 12px 28px; }
@@ -798,6 +867,208 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     pushConfig({ compactionModel: $('sel-compaction-model').value });
   });
 
+  const BT = String.fromCharCode(96);
+  const FENCE = BT + BT + BT;
+
+  function appendHighlightedText(parent, text, query) {
+    const str = String(text || '');
+    if (!str) return;
+    if (!query) {
+      parent.appendChild(document.createTextNode(str));
+      return;
+    }
+    const lower = str.toLowerCase();
+    let pos = 0;
+    while (pos < str.length) {
+      const idx = lower.indexOf(query, pos);
+      if (idx < 0) {
+        parent.appendChild(document.createTextNode(str.slice(pos)));
+        break;
+      }
+      if (idx > pos) {
+        parent.appendChild(document.createTextNode(str.slice(pos, idx)));
+      }
+      const mark = document.createElement('mark');
+      mark.className = 'md-hl';
+      mark.textContent = str.slice(idx, idx + query.length);
+      parent.appendChild(mark);
+      pos = idx + query.length;
+    }
+  }
+
+  function renderInline(parent, text, query) {
+    const str = String(text || '');
+    let i = 0;
+    let buf = '';
+    const flush = () => {
+      if (buf) {
+        appendHighlightedText(parent, buf, query);
+        buf = '';
+      }
+    };
+    while (i < str.length) {
+      if (str[i] === BT) {
+        const end = str.indexOf(BT, i + 1);
+        if (end > i + 1) {
+          flush();
+          const code = document.createElement('code');
+          code.className = 'md-code';
+          appendHighlightedText(code, str.slice(i + 1, end), query);
+          parent.appendChild(code);
+          i = end + 1;
+          continue;
+        }
+      }
+      if (str[i] === '*' && str[i + 1] === '*') {
+        const end = str.indexOf('**', i + 2);
+        if (end > i + 2) {
+          flush();
+          const strong = document.createElement('strong');
+          renderInline(strong, str.slice(i + 2, end), query);
+          parent.appendChild(strong);
+          i = end + 2;
+          continue;
+        }
+      }
+      if (str[i] === '[') {
+        const closeBracket = str.indexOf(']', i + 1);
+        if (closeBracket > i + 1 && str[closeBracket + 1] === '(') {
+          const closeParen = str.indexOf(')', closeBracket + 2);
+          if (closeParen > closeBracket + 2) {
+            const label = str.slice(i + 1, closeBracket);
+            const href = str.slice(closeBracket + 2, closeParen).trim();
+            flush();
+            if (/^https?:\\/\\//i.test(href)) {
+              const a = document.createElement('a');
+              a.className = 'md-link';
+              a.href = href;
+              a.target = '_blank';
+              a.rel = 'noopener noreferrer';
+              appendHighlightedText(a, label, query);
+              parent.appendChild(a);
+            } else {
+              const ref = document.createElement('span');
+              ref.className = 'md-ref';
+              ref.title = href;
+              appendHighlightedText(ref, label, query);
+              parent.appendChild(ref);
+            }
+            i = closeParen + 1;
+            continue;
+          }
+        }
+      }
+      buf += str[i];
+      i += 1;
+    }
+    flush();
+  }
+
+  function renderMarkdown(container, rawText, query) {
+    const lines = String(rawText || '').replace(/\\r\\n/g, '\\n').split('\\n');
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      const trimmed = line.trim();
+      if (!trimmed) {
+        i += 1;
+        continue;
+      }
+      if (trimmed.startsWith(FENCE)) {
+        const codeLines = [];
+        i += 1;
+        while (i < lines.length && !lines[i].trim().startsWith(FENCE)) {
+          codeLines.push(lines[i]);
+          i += 1;
+        }
+        if (i < lines.length) i += 1;
+        const pre = document.createElement('pre');
+        pre.className = 'md-pre';
+        const code = document.createElement('code');
+        appendHighlightedText(code, codeLines.join('\\n'), query);
+        pre.appendChild(code);
+        container.appendChild(pre);
+        continue;
+      }
+      const hMatch = /^(#{1,4})\\s+(.+)$/.exec(trimmed);
+      if (hMatch) {
+        const h = document.createElement('div');
+        h.className = 'md-h md-h' + hMatch[1].length;
+        renderInline(h, hMatch[2].trim(), query);
+        container.appendChild(h);
+        i += 1;
+        continue;
+      }
+      if (/^(?:-{3,}|\\*{3,}|_{3,})$/.test(trimmed)) {
+        const hr = document.createElement('hr');
+        hr.className = 'md-hr';
+        container.appendChild(hr);
+        i += 1;
+        continue;
+      }
+      if (/^>\\s?/.test(trimmed)) {
+        const qLines = [];
+        while (i < lines.length && /^>\\s?/.test(lines[i].trim())) {
+          qLines.push(lines[i].trim().replace(/^>\\s?/, ''));
+          i += 1;
+        }
+        const bq = document.createElement('blockquote');
+        bq.className = 'md-quote';
+        qLines.forEach((ql, idx) => {
+          if (idx > 0) bq.appendChild(document.createElement('br'));
+          renderInline(bq, ql, query);
+        });
+        container.appendChild(bq);
+        continue;
+      }
+      if (/^\\s*[-*•]\\s+/.test(line)) {
+        const ul = document.createElement('ul');
+        ul.className = 'md-ul';
+        while (i < lines.length && /^\\s*[-*•]\\s+/.test(lines[i])) {
+          const li = document.createElement('li');
+          renderInline(li, lines[i].replace(/^\\s*[-*•]\\s+/, ''), query);
+          ul.appendChild(li);
+          i += 1;
+        }
+        container.appendChild(ul);
+        continue;
+      }
+      if (/^\\s*\\d+\\.\\s+/.test(line)) {
+        const ol = document.createElement('ol');
+        ol.className = 'md-ol';
+        while (i < lines.length && /^\\s*\\d+\\.\\s+/.test(lines[i])) {
+          const li = document.createElement('li');
+          renderInline(li, lines[i].replace(/^\\s*\\d+\\.\\s+/, ''), query);
+          ol.appendChild(li);
+          i += 1;
+        }
+        container.appendChild(ol);
+        continue;
+      }
+      const pLines = [];
+      while (
+        i < lines.length
+        && lines[i].trim()
+        && !lines[i].trim().startsWith(FENCE)
+        && !/^(#{1,4})\\s+/.test(lines[i].trim())
+        && !/^>\\s?/.test(lines[i].trim())
+        && !/^\\s*[-*•]\\s+/.test(lines[i])
+        && !/^\\s*\\d+\\.\\s+/.test(lines[i])
+        && !/^(?:-{3,}|\\*{3,}|_{3,})$/.test(lines[i].trim())
+      ) {
+        pLines.push(lines[i]);
+        i += 1;
+      }
+      const p = document.createElement('p');
+      p.className = 'md-p';
+      pLines.forEach((pl, idx) => {
+        if (idx > 0) p.appendChild(document.createElement('br'));
+        renderInline(p, pl, query);
+      });
+      container.appendChild(p);
+    }
+  }
+
   function renderHistoryView() {
     const q = ($('hist-search').value || '').trim().toLowerCase();
     const pillsEl = $('hist-pills');
@@ -826,6 +1097,7 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     const listEl = $('hist-list');
     listEl.textContent = '';
     let renderedCount = 0;
+    let matchedItems = 0;
 
     historySegments.forEach((seg) => {
       if (historyFilterSeg > 0 && seg.index !== historyFilterSeg) return;
@@ -836,6 +1108,7 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
       });
       if (q && items.length === 0) return;
       renderedCount += 1;
+      matchedItems += items.length;
 
       const card = document.createElement('div');
       card.className = 'hist-seg';
@@ -871,7 +1144,7 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
       itemsWrap.className = 'hist-items';
       items.forEach((it) => {
         const row = document.createElement('div');
-        row.className = 'hist-msg';
+        row.className = 'hist-msg ' + (it.role === 'user' ? 'user' : 'assistant');
         const roleEl = document.createElement('div');
         roleEl.className = 'hist-role' + (it.role === 'user' ? ' user' : '');
         roleEl.textContent = it.role === 'user'
@@ -881,13 +1154,13 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
         if (it.tools && it.tools.length > 0) {
           const toolEl = document.createElement('div');
           toolEl.className = 'hist-tools';
-          toolEl.textContent = it.tools.join(', ');
+          appendHighlightedText(toolEl, it.tools.join(', '), q);
           row.appendChild(toolEl);
         }
         if (it.text) {
           const bodyEl = document.createElement('div');
           bodyEl.className = 'hist-body';
-          bodyEl.textContent = it.text;
+          renderMarkdown(bodyEl, it.text, q);
           row.appendChild(bodyEl);
         }
         itemsWrap.appendChild(row);
@@ -895,6 +1168,13 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
       card.appendChild(itemsWrap);
       listEl.appendChild(card);
     });
+
+    if (q && matchedItems > 0) {
+      const matchBadge = document.createElement('span');
+      matchBadge.className = 'hist-match-badge';
+      matchBadge.textContent = latestMsg.historyMatchCount.replace('{count}', String(matchedItems));
+      pillsEl.appendChild(matchBadge);
+    }
 
     if (renderedCount === 0) {
       const empty = document.createElement('div');

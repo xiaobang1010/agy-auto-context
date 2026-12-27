@@ -67,6 +67,7 @@ const BASE_EN = Object.freeze({
   historyRoleUser: 'You',
   historyRoleAssistant: 'Assistant',
   historyEmptySearch: 'No matching messages',
+  historyMatchCount: '{count} matches',
   historyLoading: 'Loading history...',
 });
 
@@ -135,6 +136,7 @@ const RAW_MESSAGES = {
     historyRoleUser: '你',
     historyRoleAssistant: '助手',
     historyEmptySearch: '没有匹配的记录',
+    historyMatchCount: '命中 {count} 条',
     historyLoading: '正在加载历史...',
   },
   'zh-TW': {
@@ -200,6 +202,7 @@ const RAW_MESSAGES = {
     historyRoleUser: '你',
     historyRoleAssistant: '助手',
     historyEmptySearch: '沒有相符的紀錄',
+    historyMatchCount: '符合 {count} 筆',
     historyLoading: '正在載入歷史...',
   },
   ja: {
