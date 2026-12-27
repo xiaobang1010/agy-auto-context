@@ -1162,3 +1162,76 @@ test('ledger: accumulates savings across multi-hop cold jumps, in-place compacts
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('transcript and ledger: detects cache reset and prices mid-session full misses at 1.0x prefix weight', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-cache-miss-'));
+  try {
+    const t0 = Date.parse('2026-12-27T10:00:00Z');
+    const entries = [
+      {
+        step_index: 1,
+        type: 'PLANNER_RESPONSE',
+        created_at: new Date(t0).toISOString(),
+        model: 'gemini-4-neon-high',
+        input_tokens: 20000,
+        cache_read_tokens: 0,
+        output_tokens: 100,
+      },
+      {
+        step_index: 2,
+        type: 'PLANNER_RESPONSE',
+        created_at: new Date(t0 + 10000).toISOString(),
+        model: 'gemini-4-neon-high',
+        input_tokens: 2000,
+        cache_read_tokens: 22000,
+        output_tokens: 100,
+      },
+      {
+        step_index: 3,
+        type: 'PLANNER_RESPONSE',
+        created_at: new Date(t0 + 70000).toISOString(),
+        model: 'gemini-4-neon-high',
+        input_tokens: 26000,
+        cache_read_tokens: 0,
+        output_tokens: 100,
+      },
+    ];
+    const metrics = analyzeEntries(entries, { nowMs: t0 + 80000 });
+    assert.equal(metrics.latestCacheReset, true);
+    assert.equal(metrics.latestCacheHitRate, 0);
+
+    const afterCp = analyzeEntries([
+      ...entries.slice(0, 2),
+      { step_index: 3, type: 'CHECKPOINT', status: 'DONE', created_at: new Date(t0 + 20000).toISOString() },
+      { ...entries[2], step_index: 4 },
+    ], { nowMs: t0 + 80000 });
+    assert.equal(afterCp.latestCacheReset, false);
+
+    appendLedgerEntry(dir, {
+      oldConversationId: 'old-miss',
+      newConversationId: 'new-miss',
+      triggerType: 'cold',
+      oldContextTokens: 200000,
+      idleMinutes: 60,
+      createdAt: t0,
+    });
+    const avoidedPrefix = 200000 - 20000;
+    const expectedSaved = (200000 - 20000) + 0.1 * avoidedPrefix + 1.0 * avoidedPrefix;
+    const liveSummary = computeSavingsSummary({
+      pluginDataDir: dir,
+      conversationId: 'new-miss',
+      readMetricsFn: (id) => (id === 'new-miss' ? metrics : null),
+    });
+    assert.equal(liveSummary.savedTokens, expectedSaved);
+
+    freezeConversationLedgerMetrics(dir, 'new-miss', metrics);
+    const frozenSummary = computeSavingsSummary({
+      pluginDataDir: dir,
+      conversationId: 'new-miss',
+      readMetricsFn: () => null,
+    });
+    assert.equal(frozenSummary.savedTokens, expectedSaved);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

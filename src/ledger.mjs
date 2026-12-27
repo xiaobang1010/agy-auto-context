@@ -105,8 +105,21 @@ function resolveEntryCompactionCost(entry, metrics) {
 
 function summarizeSteps(steps) {
   let actualSteps = 0;
-  for (const s of steps) {
-    actualSteps += (Number(s.inputTokens) || 0) + CACHE_READ_WEIGHT * (Number(s.cacheReadTokens) || 0);
+  let midCacheMissCount = 0;
+  for (let i = 0; i < steps.length; i += 1) {
+    const s = steps[i];
+    const inputTokens = Number(s.inputTokens) || 0;
+    const cacheReadTokens = Number(s.cacheReadTokens) || 0;
+    actualSteps += inputTokens + CACHE_READ_WEIGHT * cacheReadTokens;
+    if (i > 0 && cacheReadTokens === 0 && inputTokens >= 20000) {
+      const prev = steps[i - 1];
+      const prevContext = (Number(prev?.inputTokens) || 0) + (Number(prev?.cacheReadTokens) || 0);
+      const prevModel = typeof prev?.model === 'string' ? prev.model.trim() : '';
+      const curModel = typeof s?.model === 'string' ? s.model.trim() : '';
+      if (inputTokens >= prevContext * 0.5 || (prevModel && curModel && prevModel !== curModel)) {
+        midCacheMissCount += 1;
+      }
+    }
   }
   const first = steps[0];
   const firstInput = Number(first?.inputTokens) || 0;
@@ -116,6 +129,7 @@ function summarizeSteps(steps) {
     actualSteps,
     firstActual: firstInput + CACHE_READ_WEIGHT * firstCache,
     seedContext: firstInput + firstCache,
+    midCacheMissCount,
   };
 }
 
@@ -191,6 +205,7 @@ export function freezeConversationLedgerMetrics(pluginDataDir, conversationId, m
     entry.frozenStepCount = stats.stepCount;
     entry.frozenFirstActual = stats.firstActual;
     entry.frozenSeedContext = stats.seedContext;
+    entry.frozenMidCacheMissCount = stats.midCacheMissCount;
     const compCost = resolveEntryCompactionCost(entry, metrics);
     if (compCost > 0 && !(Number(entry.compactionCostTokens) > 0)) {
       entry.compactionCostTokens = Math.round(compCost);
@@ -218,6 +233,8 @@ export function loadState(pluginDataDir) {
     inPlaceCompactPending: safe.inPlaceCompactPending && typeof safe.inPlaceCompactPending === 'object' ? safe.inPlaceCompactPending : {},
     historyNavInjected: safe.historyNavInjected && typeof safe.historyNavInjected === 'object' ? safe.historyNavInjected : {},
     detectedLocale: typeof safe.detectedLocale === 'string' ? safe.detectedLocale : '',
+    account: safe.account && typeof safe.account === 'object' ? safe.account : null,
+    accountTurns: safe.accountTurns && typeof safe.accountTurns === 'object' ? safe.accountTurns : {},
   };
 }
 
@@ -388,6 +405,45 @@ export function saveDetectedLocale(pluginDataDir, locale) {
   return state;
 }
 
+function newestAccountTurn(turns) {
+  if (!turns || typeof turns !== 'object') return 0;
+  return Object.values(turns).reduce((max, v) => Math.max(max, Number(v) || 0), 0);
+}
+
+export function saveAccountIdentity(pluginDataDir, { email, sessionGeneration = '', nowMs = Date.now() } = {}) {
+  const state = loadState(pluginDataDir);
+  const normalized = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  if (!normalized) return state;
+  const generation = String(sessionGeneration ?? '');
+  if (state.account?.email === normalized && String(state.account?.sessionGeneration ?? '') === generation) {
+    return state;
+  }
+  state.account = { email: normalized, sessionGeneration: generation, resolvedAt: nowMs };
+  writeJsonAtomic(statePath(pluginDataDir), state);
+  return state;
+}
+
+export function recordAccountTurn(pluginDataDir, { conversationId, accountKey, timestampMs = 0 } = {}) {
+  const state = loadState(pluginDataDir);
+  const key = typeof accountKey === 'string' ? accountKey.trim().toLowerCase() : '';
+  const ts = Number(timestampMs);
+  if (!conversationId || !key || !Number.isFinite(ts) || ts <= 0) return state;
+  const existing = state.accountTurns[conversationId];
+  const turns = existing && typeof existing === 'object' ? existing : {};
+  if (ts <= newestAccountTurn(turns)) return state;
+  turns[key] = ts;
+  state.accountTurns[conversationId] = turns;
+  const convIds = Object.keys(state.accountTurns);
+  if (convIds.length > 500) {
+    convIds.sort((a, b) => newestAccountTurn(state.accountTurns[a]) - newestAccountTurn(state.accountTurns[b]));
+    for (const id of convIds.slice(0, convIds.length - 500)) {
+      delete state.accountTurns[id];
+    }
+  }
+  writeJsonAtomic(statePath(pluginDataDir), state);
+  return state;
+}
+
 export function computeSavingsSummary({ pluginDataDir, conversationId = '', env = process.env, readMetricsFn = null } = {}) {
   const ledger = loadLedger(pluginDataDir);
   const filterConvId = typeof conversationId === 'string' ? conversationId.trim() : '';
@@ -438,6 +494,7 @@ export function computeSavingsSummary({ pluginDataDir, conversationId = '', env 
     let n = 0;
     let firstActual = null;
     let seedContext = null;
+    let midCacheMissCount = 0;
 
     if (steps.length > 0) {
       const stats = summarizeSteps(steps);
@@ -445,12 +502,16 @@ export function computeSavingsSummary({ pluginDataDir, conversationId = '', env 
       n = stats.stepCount;
       firstActual = stats.firstActual;
       seedContext = stats.seedContext;
+      midCacheMissCount = stats.midCacheMissCount;
     } else if (Number(entry.frozenStepCount) > 0 && Number.isFinite(Number(entry.frozenActual))) {
       actualSteps = Number(entry.frozenActual);
       n = Number(entry.frozenStepCount);
       if (Number.isFinite(Number(entry.frozenFirstActual)) && Number.isFinite(Number(entry.frozenSeedContext))) {
         firstActual = Number(entry.frozenFirstActual);
         seedContext = Number(entry.frozenSeedContext);
+      }
+      if (Number(entry.frozenMidCacheMissCount) > 0) {
+        midCacheMissCount = Number(entry.frozenMidCacheMissCount);
       }
     } else {
       continue;
@@ -460,8 +521,11 @@ export function computeSavingsSummary({ pluginDataDir, conversationId = '', env 
     const firstBase = entry.triggerType === 'cold' ? baseCtx : CACHE_READ_WEIGHT * baseCtx;
     let baseline = 0;
     if (firstActual !== null && seedContext !== null) {
+      const repeatSteps = Math.max(0, n - 1);
+      const coldMissSteps = Math.min(repeatSteps, midCacheMissCount);
       const avoidedPrefix = Math.max(0, baseCtx - seedContext);
-      baseline = firstBase + (actualSteps - firstActual) + Math.max(0, n - 1) * CACHE_READ_WEIGHT * avoidedPrefix;
+      const prefixBase = (repeatSteps - coldMissSteps) * CACHE_READ_WEIGHT * avoidedPrefix + coldMissSteps * avoidedPrefix;
+      baseline = firstBase + (actualSteps - firstActual) + prefixBase;
     } else {
       baseline = entry.triggerType === 'cold'
         ? baseCtx + Math.max(0, n - 1) * CACHE_READ_WEIGHT * baseCtx

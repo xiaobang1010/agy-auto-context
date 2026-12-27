@@ -2,6 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, unlinkSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
+import { buildCacheScopeKey, resolveAccount, resolveAccountIdleMinutes } from './account.mjs';
 import {
   appendSegmentToChain,
   backupConversationAssets,
@@ -600,6 +601,7 @@ export function createSidecarServer({
 
       const state = loadState(pluginDataDir);
       const hotLimitTokens = Number(config.hotMaxContextK) * 1000;
+      const account = await resolveAccount({ pluginDataDir, env, client: lsClient });
       const addr = server.address();
       const boundPort = typeof addr === 'object' && addr ? addr.port : 0;
 
@@ -631,7 +633,15 @@ export function createSidecarServer({
           pendingTurnEndCompacts.delete(item.conversationId);
           continue;
         }
-        if (metrics.idleMinutes >= Number(config.coldIdleMinutes) || metrics.contextTokens < hotLimitTokens) {
+        const idleMinutes = resolveAccountIdleMinutes({
+          state,
+          conversationId: item.conversationId,
+          accountKey: account.known ? buildCacheScopeKey(account.key, metrics.lastModel || '') : '',
+          transcriptAnchorMs: metrics.lastAssistantTimestampMs,
+          coldIdleMinutes: Number(config.coldIdleMinutes),
+          nowMs: now,
+        });
+        if (idleMinutes >= Number(config.coldIdleMinutes) || metrics.contextTokens < hotLimitTokens) {
           pendingTurnEndCompacts.delete(item.conversationId);
           continue;
         }
@@ -667,7 +677,7 @@ export function createSidecarServer({
           triggerType: 'hot',
           origin: 'pending_turn_end',
           contextTokens: metrics.contextTokens,
-          idleMinutes: metrics.idleMinutes,
+          idleMinutes,
           logPath: join(pluginDataDir, 'desktop-compact.log'),
           bridgeUrl: boundPort > 0 ? `http://${BIND_HOST}:${boundPort}/_internal/in-place-compact-complete` : '',
           bridgeToken,
@@ -759,7 +769,14 @@ export function createSidecarServer({
         env,
       });
 
-      let current = { hasSession: false, contextTokens: 0, cacheHitRate: null, idleMinutes: 0 };
+      let current = {
+        hasSession: false,
+        contextTokens: 0,
+        cacheHitRate: null,
+        latestCacheHitRate: null,
+        cacheReset: false,
+        idleMinutes: 0,
+      };
       if (convId) {
         const metrics = typeof readMetricsFn === 'function'
           ? readMetricsFn(convId)
@@ -768,11 +785,20 @@ export function createSidecarServer({
             return p ? analyzeTranscript(p) : null;
           })();
         if (metrics && metrics.plannerStepCount > 0) {
+          const account = await resolveAccount({ pluginDataDir, env, client: lsClient });
           current = {
             hasSession: true,
             contextTokens: metrics.contextTokens,
             cacheHitRate: metrics.cacheHitRate,
-            idleMinutes: metrics.idleMinutes,
+            latestCacheHitRate: metrics.latestCacheHitRate,
+            cacheReset: Boolean(metrics.latestCacheReset),
+            idleMinutes: resolveAccountIdleMinutes({
+              state,
+              conversationId: convId,
+              accountKey: account.known ? buildCacheScopeKey(account.key, metrics.lastModel || '') : '',
+              transcriptAnchorMs: metrics.lastAssistantTimestampMs,
+              coldIdleMinutes: Number(config.coldIdleMinutes),
+            }),
           };
         }
       }
@@ -1162,6 +1188,16 @@ export function createSidecarServer({
         const status = err.statusCode || 502;
         sendJson(res, status, { error: err.message });
       }
+      return;
+    }
+
+    if (req.method === 'GET' && url.pathname === '/_internal/account') {
+      if (!safeTokenEqual(bridgeToken, extractBridgeToken(req))) {
+        sendJson(res, 401, { error: 'unauthorized' });
+        return;
+      }
+      const account = await resolveAccount({ pluginDataDir, env, client: lsClient });
+      sendJson(res, 200, account);
       return;
     }
 

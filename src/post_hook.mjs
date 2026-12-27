@@ -1,9 +1,10 @@
 import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { buildCacheScopeKey, resolveAccount, resolveAccountAnchor } from './account.mjs';
 import { loadConfig } from './config.mjs';
 import { detectLocale, formatInPlaceTurnEndNoticeMarkdown } from './i18n.mjs';
-import { loadState } from './ledger.mjs';
+import { loadState, recordAccountTurn } from './ledger.mjs';
 import { ensureDir, readJsonSafe, resolvePluginDataDir, resolveSafeTranscriptPath } from './paths.mjs';
 import { evaluatePostInvocationCompact } from './policy.mjs';
 import { bridgeInfoPath } from './sidecar.mjs';
@@ -32,9 +33,9 @@ export async function runPostInvocationHook({
     if (!conversationId) return {};
 
     const config = loadConfig(pluginDataDir);
-    if (!config.enabled || !config.nativeCompact) return {};
+    if (!config.enabled) return {};
 
-    const state = loadState(pluginDataDir);
+    let state = loadState(pluginDataDir);
     if (state.internalHelpers?.[conversationId]) return {};
 
     const transcriptPath = resolveSafeTranscriptPath({
@@ -45,12 +46,35 @@ export async function runPostInvocationHook({
     const entries = transcriptPath ? parseTranscriptEntries(transcriptPath) : [];
     const metrics = analyzeEntries(entries, { nowMs });
 
+    const rootConversationId = typeof stdinPayload.rootConversationId === 'string' ? stdinPayload.rootConversationId.trim() : '';
+    const isSubagent = Boolean(rootConversationId && conversationId !== rootConversationId);
+
+    const account = await resolveAccount({ pluginDataDir, env, fetchImpl, nowMs });
+    const scopeKey = account.known ? buildCacheScopeKey(account.key, metrics.lastModel || '') : '';
+    if (!isSubagent && account.known && scopeKey && metrics.lastAssistantTimestampMs > 0) {
+      state = recordAccountTurn(pluginDataDir, {
+        conversationId,
+        accountKey: scopeKey,
+        timestampMs: metrics.lastAssistantTimestampMs,
+      });
+    }
+    if (!config.nativeCompact) return {};
+
+    const { anchorMs, cacheCold } = resolveAccountAnchor({
+      state,
+      conversationId,
+      accountKey: scopeKey,
+      transcriptAnchorMs: metrics.lastAssistantTimestampMs,
+    });
+
     const decision = evaluatePostInvocationCompact({
       conversationId,
-      rootConversationId: typeof stdinPayload.rootConversationId === 'string' ? stdinPayload.rootConversationId.trim() : '',
+      rootConversationId,
       config,
       metrics,
       state,
+      accountAnchorMs: anchorMs,
+      accountCacheCold: cacheCold,
       nowMs,
     });
     if (!decision.shouldCompact) return {};

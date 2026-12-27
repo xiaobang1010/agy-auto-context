@@ -146,7 +146,17 @@ export function analyzeEntries(entries, { nowMs = Date.now() } = {}) {
   }
 
   const latestPlanner = plannerSteps.length > 0 ? plannerSteps[plannerSteps.length - 1] : null;
+  const prevPlanner = plannerSteps.length > 1 ? plannerSteps[plannerSteps.length - 2] : null;
   const hasFreshCheckpoint = lastCheckpointEntryIdx > lastPlannerEntryIdx;
+  const latestCacheReset = Boolean(
+    !hasFreshCheckpoint
+    && latestPlanner
+    && prevPlanner
+    && latestPlanner.cacheReadTokens === 0
+    && latestPlanner.inputTokens >= 20000
+    && prevPlanner.contextTokens > 0
+    && !(lastCheckpointStepIndex > prevPlanner.stepIndex && lastCheckpointStepIndex < latestPlanner.stepIndex),
+  );
   const totalAllInput = totalInputTokens + totalCacheReadTokens;
   const cacheHitRate = totalAllInput > 0 ? totalCacheReadTokens / totalAllInput : null;
   const latestCacheHitRate = !hasFreshCheckpoint && latestPlanner && latestPlanner.contextTokens > 0
@@ -176,6 +186,7 @@ export function analyzeEntries(entries, { nowMs = Date.now() } = {}) {
     totalCacheReadTokens,
     cacheHitRate,
     latestCacheHitRate,
+    latestCacheReset,
     lastAssistantTimestampMs,
     lastModel: latestPlanner?.model || '',
     idleMinutes,
