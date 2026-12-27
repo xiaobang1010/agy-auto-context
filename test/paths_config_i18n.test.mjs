@@ -11,6 +11,7 @@ import {
   formatHistoryNavMarkdown,
   formatNoticeMarkdown,
   formatTitleCont,
+  formatTokensK,
   normalizeLocale,
 } from '../src/i18n.mjs';
 import {
@@ -156,6 +157,16 @@ test('i18n: covers all 30 locales with zero emoji, clean product copy, and conve
   assert.equal(formatTitleCont('', 'zh-CN'), '新会话');
   assert.equal(formatTitleCont('', 'en'), 'New conversation');
 
+  assert.equal(formatTokensK(75000), '75K');
+  assert.equal(formatTokensK(312000), '312K');
+  assert.equal(formatTokensK(999600), '1M');
+  assert.equal(formatTokensK(1170000), '1.17M');
+  assert.equal(formatTokensK(12500000), '12.5M');
+  assert.equal(formatTokensK(150000000), '150M');
+  assert.equal(formatTokensK(999600000), '1B');
+  assert.equal(formatTokensK(1250000000), '1.25B');
+  assert.equal(formatTokensK(15600000000), '15.6B');
+
   const md = formatNoticeMarkdown({
     locale: 'zh-CN',
     triggerType: 'hot',
@@ -175,8 +186,12 @@ test('i18n: covers all 30 locales with zero emoji, clean product copy, and conve
     segments: [
       { conversationId: '11111111-2222-3333-4444-555555555555', title: 'Clone Git Repository', deleted: false },
     ],
+    oldSessionAction: 'archive',
   });
+  assert.ok(navArchive.includes('自动归档'));
   assert.ok(navArchive.includes('[第 1 段 · Clone Git Repository](conversation://11111111-2222-3333-4444-555555555555)'));
+  assert.ok(navArchive.includes('sidecar://dynamic-context/bridge/?view=history'));
+  assert.equal(navArchive.includes('file://'), false);
   assert.equal(EMOJI_RE.test(navArchive), false);
 
   const navDeleted = formatHistoryNavMarkdown({
@@ -184,8 +199,9 @@ test('i18n: covers all 30 locales with zero emoji, clean product copy, and conve
     segments: [
       { conversationId: '11111111-2222-3333-4444-555555555555', title: 'Old Deleted', deleted: true },
     ],
-    chainMarkdownPath: 'C:\\data\\chains\\11111111.md',
+    oldSessionAction: 'delete',
   });
   assert.equal(navDeleted.includes('conversation://'), false);
-  assert.ok(navDeleted.includes('file:///C:/data/chains/11111111.md'));
+  assert.ok(navDeleted.includes('sidecar://dynamic-context/bridge/?view=history'));
+  assert.equal(navDeleted.includes('file://'), false);
 });
