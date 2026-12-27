@@ -9,6 +9,7 @@ import { createDesktopCompactDriver } from './desktop_compact.mjs';
 import {
   buildContinuationPrompt,
   buildHandoffMarkdown,
+  buildMentionPrompt,
   formatCompactedHandoffMarkdown,
   writeHandoffFile,
 } from './handoff.mjs';
@@ -207,90 +208,106 @@ export async function executeCompactedHandoff({
     nowIso,
   });
 
-  const priorSummary = readPriorHandoffSummary({
-    pluginDataDir,
-    conversationId: oldConversationId,
-    state,
-  });
+  const isColdMention = triggerType === 'cold';
+  let summaryMode = isColdMention ? 'mention:@conversation' : 'local';
+  let handoffPath = '';
+  let prompt = '';
 
-  let summaryMode = 'local';
-  let handoffMarkdown = '';
+  const attachedFiles = mapAttachedMediaToBackup(parsedMetrics?.latestUserInput?.mediaPaths || [], assetBackup);
 
-  if (config.compactionModel !== 'local' && entries.length > 0) {
-    const compacted = await compactConversationWithModel({
-      lsClient,
-      env,
-      entries,
-      priorSummary,
-      preservedAssets: chainInfo.preservedAssets,
+  if (isColdMention) {
+    prompt = buildMentionPrompt({
+      oldConversationId,
       oldTitle,
+      rawTranscriptPath: assetBackup.transcriptPath || safeTxPath || '',
+      rawTranscriptFullPath: assetBackup.transcriptFullPath || '',
+      preservedAssets: chainInfo.preservedAssets,
+      attachedFiles,
       currentUserInput,
-      locale: resolvedLocale,
-      configuredModel: config.compactionModel,
-      conversationModel: model || parsedMetrics?.lastModel || '',
-      onHelperCreated: (helperId) => markInternalHelper(pluginDataDir, helperId),
-      onHelperDeleted: (helperId) => unmarkInternalHelper(pluginDataDir, helperId),
-      ...compactorOptions,
     });
-    if (compacted.ok && compacted.summary) {
-      summaryMode = `llm:${compacted.model}`;
-      handoffMarkdown = formatCompactedHandoffMarkdown({
+  } else {
+    const priorSummary = readPriorHandoffSummary({
+      pluginDataDir,
+      conversationId: oldConversationId,
+      state,
+    });
+
+    let handoffMarkdown = '';
+    if (config.compactionModel !== 'local' && entries.length > 0) {
+      const compacted = await compactConversationWithModel({
+        lsClient,
+        env,
+        entries,
+        priorSummary,
+        preservedAssets: chainInfo.preservedAssets,
+        oldTitle,
+        currentUserInput,
+        locale: resolvedLocale,
+        configuredModel: config.compactionModel,
+        conversationModel: model || parsedMetrics?.lastModel || '',
+        onHelperCreated: (helperId) => markInternalHelper(pluginDataDir, helperId),
+        onHelperDeleted: (helperId) => unmarkInternalHelper(pluginDataDir, helperId),
+        ...compactorOptions,
+      });
+      if (compacted.ok && compacted.summary) {
+        summaryMode = `llm:${compacted.model}`;
+        handoffMarkdown = formatCompactedHandoffMarkdown({
+          conversationId: oldConversationId,
+          chainId,
+          chainPath: chainInfo.markdownPath,
+          rawTranscriptPath: assetBackup.transcriptPath,
+          rawTranscriptFullPath: assetBackup.transcriptFullPath,
+          preservedAssets: chainInfo.preservedAssets,
+          entries,
+          oldTitle,
+          triggerType,
+          contextTokens: effectiveContextTokens,
+          idleMinutes,
+          summaryModel: compacted.model,
+          summaryBody: compacted.summary,
+          currentUserInput,
+          nowIso,
+        });
+      }
+    }
+
+    if (!handoffMarkdown) {
+      handoffMarkdown = buildHandoffMarkdown({
         conversationId: oldConversationId,
         chainId,
         chainPath: chainInfo.markdownPath,
-        rawTranscriptPath: assetBackup.transcriptPath,
-        rawTranscriptFullPath: assetBackup.transcriptFullPath,
         preservedAssets: chainInfo.preservedAssets,
-        entries,
+        priorSummary,
         oldTitle,
         triggerType,
         contextTokens: effectiveContextTokens,
         idleMinutes,
-        summaryModel: compacted.model,
-        summaryBody: compacted.summary,
+        entries,
         currentUserInput,
         nowIso,
       });
     }
-  }
 
-  if (!handoffMarkdown) {
-    handoffMarkdown = buildHandoffMarkdown({
+    handoffPath = writeHandoffFile({
+      pluginDataDir,
       conversationId: oldConversationId,
-      chainId,
+      markdown: handoffMarkdown,
+    });
+
+    prompt = buildContinuationPrompt({
+      handoffPath,
       chainPath: chainInfo.markdownPath,
-      preservedAssets: chainInfo.preservedAssets,
-      priorSummary,
+      rawTranscriptPath: assetBackup.transcriptPath,
+      attachedFiles,
+      oldConversationId,
       oldTitle,
-      triggerType,
-      contextTokens: effectiveContextTokens,
-      idleMinutes,
-      entries,
       currentUserInput,
-      nowIso,
     });
   }
-
-  const handoffPath = writeHandoffFile({
-    pluginDataDir,
-    conversationId: oldConversationId,
-    markdown: handoffMarkdown,
-  });
 
   if (parsedMetrics) {
     freezeConversationLedgerMetrics(pluginDataDir, oldConversationId, parsedMetrics);
   }
-
-  const attachedFiles = mapAttachedMediaToBackup(parsedMetrics?.latestUserInput?.mediaPaths || [], assetBackup);
-  const prompt = buildContinuationPrompt({
-    handoffPath,
-    chainPath: chainInfo.markdownPath,
-    rawTranscriptPath: assetBackup.transcriptPath,
-    attachedFiles,
-    oldConversationId,
-    oldTitle,
-    currentUserInput,
-  });
 
   const created = await lsClient.createConversation({
     projectId,

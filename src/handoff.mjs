@@ -445,6 +445,47 @@ export function writeHandoffFile({ pluginDataDir, conversationId, markdown }) {
   return filePath;
 }
 
+export function buildMentionPrompt({
+  oldConversationId,
+  oldTitle = '',
+  rawTranscriptPath = '',
+  rawTranscriptFullPath = '',
+  preservedAssets = [],
+  attachedFiles = [],
+  currentUserInput = '',
+}) {
+  const displayTitle = oldTitle || '(untitled)';
+  const userPart = String(currentUserInput || '').trim();
+  const headerLines = [
+    `@[conversation:"${displayTitle}"]`,
+    `Conversation ID: ${oldConversationId}, Title: ${displayTitle}`,
+  ];
+  if (rawTranscriptPath) {
+    headerLines.push(`Transcript (compact): ${rawTranscriptPath}`);
+  }
+  if (rawTranscriptFullPath) {
+    headerLines.push(`Transcript (full): ${rawTranscriptFullPath}`);
+  }
+  if (Array.isArray(preservedAssets) && preservedAssets.length > 0) {
+    const assetPaths = preservedAssets
+      .map((a) => (typeof a === 'string' ? a : a?.fullPath))
+      .filter(Boolean)
+      .slice(0, 20);
+    if (assetPaths.length > 0) {
+      headerLines.push('Preserved artifacts & uploads:');
+      for (const p of assetPaths) headerLines.push(`- ${p}`);
+    }
+  }
+  if (Array.isArray(attachedFiles) && attachedFiles.length > 0) {
+    headerLines.push('The user attached file(s) with this message — inspect them via read_file before responding:');
+    for (const f of attachedFiles) {
+      headerLines.push(`- ${f}`);
+    }
+  }
+  const header = headerLines.join('\n');
+  return userPart ? `${header}\n\n---\n\n${userPart}` : header;
+}
+
 export function buildContinuationPrompt({
   handoffPath,
   chainPath = '',

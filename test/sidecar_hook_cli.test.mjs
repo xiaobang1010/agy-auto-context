@@ -524,6 +524,14 @@ test('in-place native compact: runs desktop helper when enabled, completes with 
       tsIso: new Date(nowMs - 60 * 60000).toISOString(),
       model: 'gemini-4-neon-high',
     });
+    const coldCreatedPayloads = [];
+    const origCreate = mockLsClient.createConversation;
+    mockLsClient.createConversation = async (payload) => {
+      coldCreatedPayloads.push(payload);
+      return origCreate(payload);
+    };
+    saveConfig(pluginData, { nativeCompact: true, compactionModel: 'same', oldSessionAction: 'keep' });
+
     const coldOut = await runPreInvocationHook({
       stdinPayload: {
         conversationId: coldConvId,
@@ -539,6 +547,10 @@ test('in-place native compact: runs desktop helper when enabled, completes with 
     assert.equal(coldOut.terminationBehavior, 'terminate');
     assert.equal(createdFallbackCount, 2);
     assert.equal(launchedJobs.length, 1);
+    assert.equal(coldCreatedPayloads.length, 1);
+    assert.ok(coldCreatedPayloads[0].prompt.includes('@[conversation:'));
+    assert.ok(coldCreatedPayloads[0].prompt.includes('transcript.jsonl'));
+    assert.equal(coldCreatedPayloads[0].prompt.includes('handoffs'), false);
   } finally {
     await handle.close();
     rmSync(root, { recursive: true, force: true });
