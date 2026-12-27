@@ -91,7 +91,8 @@ export async function runStopHook({
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.ok) {
-        logStopHook(pluginDataDir, `skipped for ${conversationId}: ${data?.reason || `HTTP ${res.status}`}`);
+        const tag = data?.queued ? 'queued' : 'skipped';
+        logStopHook(pluginDataDir, `${tag} for ${conversationId}: ${data?.reason || `HTTP ${res.status}`}`);
       }
     } catch (err) {
       logStopHook(pluginDataDir, `request failed for ${conversationId}: ${err?.message || err}`);
