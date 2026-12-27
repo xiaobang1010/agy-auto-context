@@ -23,7 +23,7 @@ Measured directly from raw local `transcript.jsonl` logs across **7 days / 41 se
 | **Avg / peak context** | `224.9K` (`512K` peak) | **`154.6K`** (`338K` cap) | No runaway 500K bloat |
 | **Same 5h / weekly quota capacity** | `839` steps | **`~1,470` steps** | **`~1.75×` quota stretch** |
 
-In plain terms: a weekly quota that previously ran dry after ~`300M` tokens of heavy development now stretches to **`520M+` worth of continuous work** (on `Gemini Helium (High)` alone, same-model before/after reached **`2.1×`**).
+In plain terms (weighted by Gemini 4 token ratios): a weekly quota that previously ran dry after ~`300M` tokens of heavy development now stretches to **`520M+` worth of continuous work** (on `Gemini Helium (High)` alone, same-model before/after reached **`2.1×`**).
 
 ## When It Triggers
 
