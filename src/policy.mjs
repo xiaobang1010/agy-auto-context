@@ -1,3 +1,21 @@
+export const IN_PLACE_COMPACT_PENDING_TTL_MS = 30 * 60 * 1000;
+
+export function hasPendingSentCompact({
+  state,
+  conversationId = '',
+  checkpointCount = 0,
+  nowMs = Date.now(),
+} = {}) {
+  if (!conversationId) return false;
+  const pending = state?.inPlaceCompactPending?.[conversationId];
+  if (!pending || typeof pending !== 'object') return false;
+  const sentAt = Number(pending.sentAt) || 0;
+  if (sentAt <= 0 || (nowMs - sentAt) >= IN_PLACE_COMPACT_PENDING_TTL_MS) return false;
+  const baseCp = Number(pending.baselineCheckpointCount);
+  const curCp = Number(checkpointCount) || 0;
+  return !Number.isFinite(baseCp) || curCp <= baseCp;
+}
+
 export function evaluateHandoff({
   conversationId = '',
   rootConversationId = '',
@@ -121,6 +139,14 @@ export function evaluateStopCompact({
   const compactingAt = conversationId ? Number(state?.inPlaceCompacting?.[conversationId]) || 0 : 0;
   if (compactingAt > 0 && (nowMs - compactingAt) < 180000) {
     return { shouldCompact: false, reason: 'in_place_compacting' };
+  }
+  if (hasPendingSentCompact({
+    state,
+    conversationId,
+    checkpointCount: metrics?.checkpointCount || 0,
+    nowMs,
+  })) {
+    return { shouldCompact: false, reason: 'compact_already_sent' };
   }
   if (rootConversationId && conversationId && conversationId !== rootConversationId) {
     return { shouldCompact: false, reason: 'subagent' };

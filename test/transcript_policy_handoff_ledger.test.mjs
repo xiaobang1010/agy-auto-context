@@ -14,12 +14,21 @@ import {
 } from '../src/handoff.mjs';
 import {
   appendLedgerEntry,
+  clearInPlaceCompactPending,
   computeSavingsSummary,
   freezeConversationLedgerMetrics,
   loadState,
+  markInPlaceCompactPending,
   recordHandoffState,
 } from '../src/ledger.mjs';
-import { evaluateHandoff, evaluatePostInvocationCompact, evaluateStopCompact, shouldEmitFallbackReminder } from '../src/policy.mjs';
+import {
+  evaluateHandoff,
+  evaluatePostInvocationCompact,
+  evaluateStopCompact,
+  hasPendingSentCompact,
+  IN_PLACE_COMPACT_PENDING_TTL_MS,
+  shouldEmitFallbackReminder,
+} from '../src/policy.mjs';
 import { analyzeEntries, resolveEffectiveModel } from '../src/transcript.mjs';
 
 test('transcript: extracts context tokens, cache hit rate, attachment state, and effective model', () => {
@@ -867,6 +876,81 @@ test('ledger: computes cold/hot counterfactual savings, net loss, and zero-step 
     } finally {
       rmSync(inPlaceDir, { recursive: true, force: true });
     }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('policy & ledger: blocks duplicate compact while sent command is pending until checkpoint advances or TTL expires', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dynctx-pending-sent-'));
+  try {
+    const convId = 'cccccccc-1111-2222-3333-444444444444';
+    const baseNow = Date.parse('2026-12-27T09:37:00Z');
+    const twoMinAgo = baseNow - 2 * 60000;
+
+    markInPlaceCompactPending(dir, convId, { baselineCheckpointCount: 3, nowMs: baseNow });
+    const state = loadState(dir);
+    assert.deepEqual(state.inPlaceCompactPending[convId], {
+      sentAt: baseNow,
+      baselineCheckpointCount: 3,
+    });
+
+    assert.equal(
+      hasPendingSentCompact({ state, conversationId: convId, checkpointCount: 3, nowMs: baseNow + 4 * 60000 }),
+      true,
+    );
+    assert.equal(
+      evaluatePostInvocationCompact({
+        conversationId: convId,
+        rootConversationId: convId,
+        config: DEFAULT_CONFIG,
+        metrics: {
+          plannerStepCount: 10,
+          contextTokens: 320000,
+          lastAssistantTimestampMs: twoMinAgo,
+          hasFreshCheckpoint: false,
+          checkpointCount: 3,
+          latestPlannerHasToolCalls: false,
+          hasRunningSteps: false,
+        },
+        state,
+        nowMs: baseNow + 4 * 60000,
+      }).reason,
+      'compact_already_sent',
+    );
+
+    assert.equal(
+      evaluateStopCompact({
+        conversationId: convId,
+        rootConversationId: convId,
+        terminationReason: 'NO_TOOL_CALL',
+        fullyIdle: true,
+        config: DEFAULT_CONFIG,
+        metrics: {
+          plannerStepCount: 15,
+          contextTokens: 310000,
+          lastAssistantTimestampMs: baseNow + 10 * 60000,
+          hasFreshCheckpoint: false,
+          checkpointCount: 4,
+        },
+        state,
+        nowMs: baseNow + 12 * 60000,
+      }).shouldCompact,
+      true,
+    );
+
+    assert.equal(
+      hasPendingSentCompact({
+        state,
+        conversationId: convId,
+        checkpointCount: 3,
+        nowMs: baseNow + IN_PLACE_COMPACT_PENDING_TTL_MS + 1000,
+      }),
+      false,
+    );
+
+    clearInPlaceCompactPending(dir, convId);
+    assert.equal(loadState(dir).inPlaceCompactPending[convId], undefined);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

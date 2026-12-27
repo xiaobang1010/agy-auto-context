@@ -466,6 +466,53 @@ function Invoke-GetConversation {
   }
 }
 
+function Invoke-HasActiveChildConversation {
+  param([string]$LsAddress, [string]$CsrfToken, [string]$ParentId)
+  if ([string]::IsNullOrWhiteSpace($LsAddress) -or [string]::IsNullOrWhiteSpace($CsrfToken) -or [string]::IsNullOrWhiteSpace($ParentId)) {
+    return $false
+  }
+  $uri = "http://$LsAddress/product.v1.ConversationService/ListConversations"
+  $headers = @{
+    'Content-Type' = 'application/json'
+    'Connect-Protocol-Version' = '1'
+    'x-antigravity-csrf-token' = $CsrfToken
+  }
+  $visited = New-Object 'System.Collections.Generic.HashSet[string]'
+  $null = $visited.Add($ParentId)
+  $queue = New-Object System.Collections.Queue
+  $queue.Enqueue(@{ id = $ParentId; depth = 0 })
+  $checks = 0
+  while ($queue.Count -gt 0 -and $checks -lt 24) {
+    $cur = $queue.Dequeue()
+    if ($cur.depth -ge 4) { continue }
+    $pageToken = ''
+    for ($p = 0; $p -lt 3 -and $checks -lt 24; $p++) {
+      $checks++
+      $req = @{ parentConversationId = $cur.id; pageSize = 50 }
+      if (-not [string]::IsNullOrWhiteSpace($pageToken)) { $req.pageToken = $pageToken }
+      try {
+        $resp = Invoke-RestMethod -Uri $uri -Method Post -Headers $headers -Body ($req | ConvertTo-Json -Compress) -TimeoutSec 5
+      } catch {
+        return $false
+      }
+      $list = if ($null -ne $resp.conversations) { @($resp.conversations) } else { @() }
+      foreach ($child in $list) {
+        $rs = if ($child.state -and $child.state.runState) { [string]$child.state.runState } else { '' }
+        if (-not [string]::IsNullOrWhiteSpace($rs) -and $rs -ne 'RUN_STATE_IDLE') {
+          return $true
+        }
+        $cid = if ($child.id) { [string]$child.id } else { '' }
+        if (-not [string]::IsNullOrWhiteSpace($cid) -and ($cur.depth + 1) -lt 4 -and $visited.Add($cid)) {
+          $queue.Enqueue(@{ id = $cid; depth = ($cur.depth + 1) })
+        }
+      }
+      $pageToken = if ($resp.nextPageToken) { [string]$resp.nextPageToken } else { '' }
+      if ([string]::IsNullOrWhiteSpace($pageToken)) { break }
+    }
+  }
+  return $false
+}
+
 function Get-CheckpointSnapshot {
   param([string]$TranscriptPath)
   $count = 0
@@ -518,7 +565,7 @@ function Focus-Composer {
 }
 
 function Notify-Complete {
-  param($Job, [bool]$Ok, [string]$Reason, [int]$CheckpointStepIndex = -1)
+  param($Job, [bool]$Ok, [string]$Reason, [int]$CheckpointStepIndex = -1, [int]$BaselineCheckpointCount = 0)
   if ([string]::IsNullOrWhiteSpace($Job.bridgeUrl) -or [string]::IsNullOrWhiteSpace($Job.bridgeToken)) { return }
   try {
     $headers = @{
@@ -534,6 +581,7 @@ function Notify-Complete {
       idleMinutes = $Job.idleMinutes
       title = $Job.expectedTitle
       checkpointStepIndex = $CheckpointStepIndex
+      baselineCheckpointCount = $BaselineCheckpointCount
     } | ConvertTo-Json -Compress)
     Invoke-RestMethod -Uri $Job.bridgeUrl -Method Post -Headers $headers -Body $body -TimeoutSec 5 | Out-Null
   } catch {}
@@ -598,6 +646,11 @@ try {
   }
 
   Start-Sleep -Milliseconds 250
+  if (Invoke-HasActiveChildConversation -LsAddress $lsAddress -CsrfToken $csrfToken -ParentId $convId) {
+    Write-Log -LogPath $logPath -Message "abort pre-compact: active_subagent"
+    Notify-Complete -Job $payload -Ok $false -Reason 'active_subagent' -BaselineCheckpointCount $baselineCheckpoints
+    exit 1
+  }
   $target = Find-AntigravityTarget -ExpectedTitle $expectedTitle
   if (-not $target.ok) {
     Write-Log -LogPath $logPath -Message "abort pre-compact: $($target.reason)"
@@ -656,7 +709,7 @@ try {
       $idleTicksWithoutStart++
       if ($idleTicksWithoutStart -ge 16) {
         Write-Log -LogPath $logPath -Message "abort: /compact never started"
-        Notify-Complete -Job $payload -Ok $false -Reason 'compact_not_started'
+        Notify-Complete -Job $payload -Ok $false -Reason 'compact_not_started' -BaselineCheckpointCount $baselineCheckpoints
         exit 1
       }
     }
@@ -664,12 +717,12 @@ try {
 
   if (-not $compactDone) {
     Write-Log -LogPath $logPath -Message "abort: compact timeout"
-    Notify-Complete -Job $payload -Ok $false -Reason 'compact_timeout'
+    Notify-Complete -Job $payload -Ok $false -Reason 'compact_timeout' -BaselineCheckpointCount $baselineCheckpoints
     exit 1
   }
 
   Write-Log -LogPath $logPath -Message "CHECKPOINT complete at step=$checkpointStepIndex"
-  Notify-Complete -Job $payload -Ok $true -Reason 'compacted' -CheckpointStepIndex $checkpointStepIndex
+  Notify-Complete -Job $payload -Ok $true -Reason 'compacted' -CheckpointStepIndex $checkpointStepIndex -BaselineCheckpointCount $baselineCheckpoints
 
   $validAttachments = @($attachments | Where-Object { -not [string]::IsNullOrWhiteSpace($_) -and (Test-Path $_) })
   if ([string]::IsNullOrWhiteSpace($userInput) -and $validAttachments.Count -eq 0) {

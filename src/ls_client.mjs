@@ -40,6 +40,20 @@ export function createConversationClient({
       const res = await rpc('GetConversation', { conversationId });
       return res?.conversation || res;
     },
+    async listConversations({ parentConversationId, projectId, tags, includeArchived, pageSize, pageToken } = {}) {
+      const payload = {};
+      if (typeof parentConversationId === 'string') payload.parentConversationId = parentConversationId;
+      if (typeof projectId === 'string' && projectId) payload.projectId = projectId;
+      if (Array.isArray(tags) && tags.length > 0) payload.tags = tags;
+      if (typeof includeArchived === 'boolean') payload.includeArchived = includeArchived;
+      if (Number.isFinite(Number(pageSize)) && Number(pageSize) > 0) payload.pageSize = Math.min(100, Math.floor(Number(pageSize)));
+      if (typeof pageToken === 'string' && pageToken) payload.pageToken = pageToken;
+      const res = await rpc('ListConversations', payload);
+      return {
+        conversations: Array.isArray(res?.conversations) ? res.conversations : [],
+        nextPageToken: typeof res?.nextPageToken === 'string' ? res.nextPageToken : '',
+      };
+    },
     async createConversation({ projectId = '', environmentId = '', title = '', model = '', tags = [], prompt = '' } = {}) {
       const payload = {};
       if (projectId) {
