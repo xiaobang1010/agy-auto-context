@@ -212,6 +212,12 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
   .toggle[aria-checked="false"]::after {
     left: 2px;
   }
+  .list-row.disabled-row {
+    opacity: 0.45;
+  }
+  .list-row.disabled-row .toggle {
+    cursor: not-allowed;
+  }
   .input-wrap {
     display: inline-flex;
     align-items: center;
@@ -304,7 +310,7 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
       <button id="btn-enabled" class="toggle" type="button" role="switch" aria-checked="true" aria-label="${initialMsg.autoContinue}"></button>
     </div>
 
-    <div class="list-row">
+    <div id="row-native-compact" class="list-row">
       <div class="row-meta">
         <div id="lbl-native-compact" class="row-title">${initialMsg.nativeCompact}</div>
         <div id="desc-native-compact" class="row-desc">${initialMsg.nativeCompactDesc}</div>
@@ -499,6 +505,10 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
 
     $('btn-enabled').setAttribute('aria-checked', cfg.enabled ? 'true' : 'false');
     $('btn-native-compact').setAttribute('aria-checked', cfg.nativeCompact !== false ? 'true' : 'false');
+    const subDisabled = !cfg.enabled;
+    $('row-native-compact').classList.toggle('disabled-row', subDisabled);
+    $('btn-native-compact').disabled = subDisabled;
+    $('btn-native-compact').setAttribute('aria-disabled', subDisabled ? 'true' : 'false');
     if (!editing) {
       $('in-max').value = String(cfg.hotMaxContextK);
       $('in-idle').value = String(cfg.coldIdleMinutes);
@@ -637,10 +647,14 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
   $('btn-enabled').addEventListener('click', () => {
     const next = $('btn-enabled').getAttribute('aria-checked') !== 'true';
     $('btn-enabled').setAttribute('aria-checked', next ? 'true' : 'false');
+    $('row-native-compact').classList.toggle('disabled-row', !next);
+    $('btn-native-compact').disabled = !next;
+    $('btn-native-compact').setAttribute('aria-disabled', !next ? 'true' : 'false');
     pushConfig({ enabled: next });
   });
 
   $('btn-native-compact').addEventListener('click', () => {
+    if ($('btn-native-compact').disabled) return;
     const next = $('btn-native-compact').getAttribute('aria-checked') !== 'true';
     $('btn-native-compact').setAttribute('aria-checked', next ? 'true' : 'false');
     pushConfig({ nativeCompact: next });
