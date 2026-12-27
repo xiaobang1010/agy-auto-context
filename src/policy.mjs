@@ -4,6 +4,7 @@ export function evaluateHandoff({
   invocationNum = 0,
   lastUserInput = '',
   hasAttachment = false,
+  attachmentPaths = [],
   config,
   metrics,
   state,
@@ -11,6 +12,13 @@ export function evaluateHandoff({
 } = {}) {
   if (!config?.enabled) {
     return { shouldHandoff: false, reason: 'disabled' };
+  }
+  if (conversationId && state?.internalHelpers?.[conversationId]) {
+    return { shouldHandoff: false, reason: 'internal_helper' };
+  }
+  const compactingAt = conversationId ? Number(state?.inPlaceCompacting?.[conversationId]) || 0 : 0;
+  if (compactingAt > 0 && (nowMs - compactingAt) < 180000) {
+    return { shouldHandoff: false, reason: 'in_place_compacting' };
   }
   if (rootConversationId && conversationId && conversationId !== rootConversationId) {
     return { shouldHandoff: false, reason: 'subagent' };
@@ -21,7 +29,7 @@ export function evaluateHandoff({
   if (typeof lastUserInput === 'string' && lastUserInput.trim().startsWith('/')) {
     return { shouldHandoff: false, reason: 'slash_command' };
   }
-  if (hasAttachment) {
+  if (hasAttachment && (!Array.isArray(attachmentPaths) || attachmentPaths.length === 0)) {
     return { shouldHandoff: false, reason: 'has_attachment' };
   }
   if (state?.handoffTargets?.[conversationId] && (metrics?.plannerStepCount || 0) === 0) {

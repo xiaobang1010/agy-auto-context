@@ -1,11 +1,24 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { appendSegmentToChain, backupConversationAssets, readChainSegments } from '../src/chain.mjs';
+import { compactConversationWithModel } from '../src/compactor.mjs';
 import { DEFAULT_CONFIG } from '../src/config.mjs';
-import { buildContinuationPrompt, buildHandoffMarkdown, writeHandoffFile } from '../src/handoff.mjs';
-import { appendLedgerEntry, computeSavingsSummary, loadState, recordHandoffState } from '../src/ledger.mjs';
+import {
+  buildCompactTranscriptInput,
+  buildContinuationPrompt,
+  buildHandoffMarkdown,
+  writeHandoffFile,
+} from '../src/handoff.mjs';
+import {
+  appendLedgerEntry,
+  computeSavingsSummary,
+  freezeConversationLedgerMetrics,
+  loadState,
+  recordHandoffState,
+} from '../src/ledger.mjs';
 import { evaluateHandoff, shouldEmitFallbackReminder } from '../src/policy.mjs';
 import { analyzeEntries, resolveEffectiveModel } from '../src/transcript.mjs';
 
@@ -48,6 +61,32 @@ test('transcript: extracts context tokens, cache hit rate, attachment state, and
   assert.equal(resolveEffectiveModel({ stdinModelName: 'auto', lastTranscriptModel: 'gemini-4-neon-high' }), 'gemini-4-neon-high');
   assert.equal(resolveEffectiveModel({ stdinModelName: 'gemini-3.5-flash', lastTranscriptModel: 'gemini-4-neon-high' }), 'gemini-3.5-flash');
   assert.equal(resolveEffectiveModel({ stdinModelName: 'auto', lastTranscriptModel: 'auto' }), '');
+
+  const t2 = t1 + 60000;
+  const postCheckpoint = analyzeEntries([
+    ...entries,
+    {
+      step_index: 3,
+      source: 'SYSTEM',
+      type: 'CHECKPOINT',
+      status: 'DONE',
+      created_at: new Date(t2).toISOString(),
+      input_tokens: 2500,
+      cache_read_tokens: 198000,
+      output_tokens: 4000,
+    },
+    {
+      step_index: 4,
+      type: 'USER_INPUT',
+      created_at: new Date(t2 + 5000).toISOString(),
+      content: '<USER_REQUEST>\nResend after checkpoint\n</USER_REQUEST>',
+    },
+  ], { nowMs: t2 + 10000 });
+  assert.equal(postCheckpoint.checkpointCount, 1);
+  assert.equal(postCheckpoint.lastCheckpointStepIndex, 3);
+  assert.equal(postCheckpoint.hasFreshCheckpoint, true);
+  assert.equal(postCheckpoint.contextTokens, 0);
+  assert.ok(postCheckpoint.idleMinutes < 1);
 });
 
 test('policy: evaluates isolation guards, hot/cold thresholds, and cold stay-in-place anchor', () => {
@@ -126,6 +165,21 @@ test('policy: evaluates isolation guards, hot/cold thresholds, and cold stay-in-
     }).reason,
     'has_attachment',
   );
+
+  const resolvableImgHot = evaluateHandoff({
+    conversationId: convId,
+    rootConversationId: convId,
+    invocationNum: 0,
+    lastUserInput: 'check this image',
+    hasAttachment: true,
+    attachmentPaths: ['C:/brain/conv/.user_uploaded/shot.png'],
+    config: DEFAULT_CONFIG,
+    metrics: { plannerStepCount: 3, contextTokens: 350000, lastAssistantTimestampMs: fiveMinAgo },
+    state: emptyState,
+    nowMs: baseNow,
+  });
+  assert.equal(resolvableImgHot.shouldHandoff, true);
+  assert.equal(resolvableImgHot.triggerType, 'hot');
 
   assert.equal(
     evaluateHandoff({
@@ -216,6 +270,20 @@ test('policy: evaluates isolation guards, hot/cold thresholds, and cold stay-in-
   );
 
   assert.equal(
+    evaluateHandoff({
+      conversationId: convId,
+      rootConversationId: convId,
+      invocationNum: 0,
+      lastUserInput: 'during compact',
+      config: DEFAULT_CONFIG,
+      metrics: { plannerStepCount: 3, contextTokens: 350000, lastAssistantTimestampMs: fiveMinAgo },
+      state: { ...emptyState, inPlaceCompacting: { [convId]: baseNow - 5000 } },
+      nowMs: baseNow,
+    }).reason,
+    'in_place_compacting',
+  );
+
+  assert.equal(
     shouldEmitFallbackReminder({
       conversationId: convId,
       lastAssistantTimestampMs: sixtyMinAgo,
@@ -225,6 +293,20 @@ test('policy: evaluates isolation guards, hot/cold thresholds, and cold stay-in-
     }),
     false,
   );
+  assert.equal(
+    evaluateHandoff({
+      conversationId: convId,
+      rootConversationId: convId,
+      invocationNum: 0,
+      lastUserInput: 'during compact',
+      config: DEFAULT_CONFIG,
+      metrics: { plannerStepCount: 3, contextTokens: 350000, lastAssistantTimestampMs: fiveMinAgo },
+      state: { ...emptyState, inPlaceCompacting: { [convId]: baseNow - 5000 } },
+      nowMs: baseNow,
+    }).reason,
+    'in_place_compacting',
+  );
+
   assert.equal(
     shouldEmitFallbackReminder({
       conversationId: convId,
@@ -242,15 +324,34 @@ test('handoff: generates bounded zero-token handoff file and continuation prompt
   try {
     const convId = 'aaaaaaaa-1111-2222-3333-444444444444';
     const entries = [
-      { type: 'USER_INPUT', content: '<USER_REQUEST>\nBuild plugin core\n</USER_REQUEST>' },
+      {
+        type: 'USER_INPUT',
+        content: '<USER_REQUEST>\nBuild plugin core\n</USER_REQUEST>',
+        media: [{ mime_type: 'image/png', uri: 'file:///shot.png' }],
+      },
       {
         type: 'PLANNER_RESPONSE',
-        response: 'Implemented config and policy modules.',
-        tool_calls: [{ name: 'write_file', args: { Path: 'd:\\workspace\\src\\policy.mjs' } }],
+        response: 'Implemented [ui.mjs](file:///workspace/src/ui.mjs)）：居中 and config modules.',
+        tool_calls: [
+          { name: 'write_file', args: { Path: 'd:\\workspace\\src\\policy.mjs' } },
+          { name: 'invoke_subagent', args: { TypeName: 'research', Role: 'Code Reviewer', Prompt: 'Audit edge cases' } },
+        ],
+      },
+      {
+        type: 'GENERIC',
+        status: 'DONE',
+        content: 'Created At: 2026-12-26T10:00:00Z Completed At: 2026-12-26T10:00:01Z Showing lines 1-200 of 200\nconst rawDump = true;',
+      },
+      {
+        type: 'GENERIC',
+        status: 'ERROR',
+        content: 'Created At: 2026-12-26T10:00:02Z Completed At: 2026-12-26T10:00:03Z Command exited with code 1\nAssertionError: mismatch',
       },
     ];
     const md = buildHandoffMarkdown({
       conversationId: convId,
+      chainId: convId,
+      chainPath: join(dir, 'chains', `${convId}.md`),
       oldTitle: 'Plugin Build',
       triggerType: 'hot',
       contextTokens: 312000,
@@ -262,20 +363,182 @@ test('handoff: generates bounded zero-token handoff file and continuation prompt
     assert.ok(md.includes('# Conversation Handoff'));
     assert.ok(md.includes('Build plugin core'));
     assert.ok(md.includes('d:\\workspace\\src\\policy.mjs'));
+    const keyFilesSection = md.split('## Key Files')[1]?.split('## ')[0] || '';
+    assert.ok(keyFilesSection.includes('/workspace/src/ui.mjs'));
+    assert.equal(keyFilesSection.includes('）：居中'), false);
     assert.ok(md.includes('Add unit tests next'));
     assert.ok(md.length <= 6000);
+
+    const compactInput = buildCompactTranscriptInput({
+      entries,
+      priorSummary: 'Prior summary context',
+      preservedAssets: [{ relativePath: 'plan.md', fullPath: join(dir, 'chains', `${convId}_assets`, convId, 'plan.md') }],
+      currentUserInput: 'Add unit tests next',
+    });
+    assert.ok(compactInput.includes('[PRIOR_COMPACTION_SUMMARY]'));
+    assert.ok(compactInput.includes('[PRESERVED_ARTIFACTS_AND_UPLOADS]'));
+    assert.ok(compactInput.includes('[ATTACHMENTS: 1 file(s)]'));
+    assert.ok(compactInput.includes('[SUBAGENT] invoke_subagent(research / Code Reviewer: Audit edge cases)'));
+    assert.ok(compactInput.includes('[TOOL_ERROR]'));
+    assert.ok(compactInput.includes('AssertionError: mismatch'));
+    assert.equal(compactInput.includes('const rawDump = true;'), false);
+    assert.ok(compactInput.includes('Build plugin core'));
+    assert.ok(compactInput.includes('write_file(d:\\workspace\\src\\policy.mjs)'));
 
     const outPath = writeHandoffFile({ pluginDataDir: dir, conversationId: convId, markdown: md });
     assert.equal(readFileSync(outPath, 'utf-8'), md);
 
+    const chainFile = join(dir, 'chains', `${convId}.md`);
     const prompt = buildContinuationPrompt({
       handoffPath: outPath,
+      chainPath: chainFile,
       oldConversationId: convId,
       oldTitle: 'Plugin Build',
       currentUserInput: 'Add unit tests next',
     });
     assert.ok(prompt.includes(outPath));
+    assert.ok(prompt.includes(chainFile));
     assert.ok(prompt.includes('Add unit tests next'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('chain and compactor: stitches multi-hop segments and always deletes ephemeral summarizer', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dynctx-chain-'));
+  try {
+    const chainId = 'aaaaaaaa-1111-2222-3333-444444444444';
+    const seg2Id = 'bbbbbbbb-1111-2222-3333-444444444444';
+
+    const first = appendSegmentToChain({
+      pluginDataDir: dir,
+      chainId,
+      conversationId: chainId,
+      title: 'Session One',
+      triggerType: 'hot',
+      contextTokens: 305000,
+      entries: [
+        { type: 'USER_INPUT', created_at: '2026-12-26T10:00:00Z', content: '<USER_REQUEST>\nFirst goal\n</USER_REQUEST>' },
+        { type: 'PLANNER_RESPONSE', created_at: '2026-12-26T10:01:00Z', response: 'First result' },
+      ],
+      nowIso: '2026-12-26T10:02:00Z',
+    });
+    assert.equal(first.segmentCount, 1);
+
+    const second = appendSegmentToChain({
+      pluginDataDir: dir,
+      chainId,
+      conversationId: seg2Id,
+      title: 'Session One (cont.)',
+      triggerType: 'cold',
+      contextTokens: 180000,
+      entries: [
+        { type: 'USER_INPUT', created_at: '2026-12-26T12:00:00Z', content: '<USER_REQUEST>\nSecond goal\n</USER_REQUEST>' },
+        { type: 'PLANNER_RESPONSE', created_at: '2026-12-26T12:01:00Z', response: 'Second result' },
+      ],
+      nowIso: '2026-12-26T12:02:00Z',
+    });
+    assert.equal(second.segmentCount, 2);
+    assert.equal(readChainSegments(dir, chainId).length, 2);
+
+    const unifiedMd = readFileSync(second.markdownPath, 'utf-8');
+    assert.ok(unifiedMd.includes('## Segment 1 · Session One'));
+    assert.ok(unifiedMd.includes('First goal'));
+    assert.ok(unifiedMd.includes('## Segment 2 · Session One (cont.)'));
+    assert.ok(unifiedMd.includes('Second result'));
+
+    const upserted = appendSegmentToChain({
+      pluginDataDir: dir,
+      chainId,
+      conversationId: seg2Id,
+      title: 'Session One (cont.)',
+      triggerType: 'cold',
+      contextTokens: 182000,
+      entries: [
+        { type: 'USER_INPUT', created_at: '2026-12-26T12:00:00Z', content: '<USER_REQUEST>\nSecond goal updated\n</USER_REQUEST>' },
+      ],
+      nowIso: '2026-12-26T12:03:00Z',
+    });
+    assert.equal(upserted.segmentCount, 2);
+    assert.ok(readFileSync(upserted.markdownPath, 'utf-8').includes('Second goal updated'));
+
+    const fakeAppData = join(dir, 'appdata');
+    const brainConv = join(fakeAppData, 'brain', chainId);
+    mkdirSync(join(brainConv, '.system_generated', 'logs'), { recursive: true });
+    mkdirSync(join(brainConv, '.user_uploaded'), { recursive: true });
+    mkdirSync(join(brainConv, 'scratch'), { recursive: true });
+    writeFileSync(join(brainConv, 'design.html'), '<h1>Design</h1>', 'utf-8');
+    writeFileSync(join(brainConv, '.user_uploaded', 'shot.png'), 'pngbytes', 'utf-8');
+    writeFileSync(join(brainConv, 'scratch', 'note.txt'), 'scratch', 'utf-8');
+    writeFileSync(join(brainConv, '.system_generated', 'logs', 'transcript.jsonl'), '{}\n', 'utf-8');
+
+    const backed = backupConversationAssets({
+      pluginDataDir: dir,
+      chainId,
+      conversationId: chainId,
+      env: { ANTIGRAVITY_APP_DATA_DIR: fakeAppData },
+    });
+    assert.equal(backed.files.length, 3);
+    assert.equal(existsSync(join(backed.assetsDir, 'design.html')), true);
+    assert.equal(existsSync(join(backed.assetsDir, '.user_uploaded', 'shot.png')), true);
+    assert.equal(existsSync(join(backed.assetsDir, 'scratch', 'note.txt')), true);
+    assert.equal(existsSync(join(backed.assetsDir, '.system_generated')), false);
+    assert.equal(existsSync(backed.transcriptPath), true);
+
+    const deletedHelpers = [];
+    let createdPayload = null;
+    const mockClient = {
+      async createConversation(payload) {
+        createdPayload = payload;
+        return { id: 'cccccccc-1111-2222-3333-444444444444' };
+      },
+      async getConversation(id) {
+        return { id, state: { runState: 'RUN_STATE_IDLE' } };
+      },
+      async deleteConversation(id) {
+        deletedHelpers.push(id);
+        return {};
+      },
+    };
+
+    const summaryText = '## 1. Core Goal & User Requirements\nFull compaction checkpoint covering all requirements, decisions, files, and next steps.';
+    const res = await compactConversationWithModel({
+      lsClient: mockClient,
+      entries: [{ type: 'USER_INPUT', content: '<USER_REQUEST>\nKeep quality aligned\n</USER_REQUEST>' }],
+      oldTitle: 'Quality Test',
+      locale: 'zh-CN',
+      configuredModel: 'flash',
+      pollIntervalMs: 10,
+      timeoutMs: 2000,
+      readHelperReplyFn: () => ({ text: summaryText, usage: { inputTokens: 12000 } }),
+    });
+    assert.equal(res.ok, true);
+    assert.equal(res.model, 'flash');
+    assert.equal(res.summary, summaryText);
+    assert.equal(createdPayload.projectId, undefined);
+    assert.deepEqual(deletedHelpers, ['cccccccc-1111-2222-3333-444444444444']);
+
+    const failDeleted = [];
+    const failingClient = {
+      async createConversation() {
+        return { id: 'dddddddd-1111-2222-3333-444444444444' };
+      },
+      async getConversation() {
+        throw new Error('boom');
+      },
+      async deleteConversation(id) {
+        failDeleted.push(id);
+      },
+    };
+    const failRes = await compactConversationWithModel({
+      lsClient: failingClient,
+      entries: [{ type: 'USER_INPUT', content: 'Test failure cleanup' }],
+      configuredModel: 'flash',
+      pollIntervalMs: 10,
+      timeoutMs: 500,
+    });
+    assert.equal(failRes.ok, false);
+    assert.deepEqual(failDeleted, ['dddddddd-1111-2222-3333-444444444444']);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -323,6 +586,21 @@ test('ledger: computes cold/hot counterfactual savings, net loss, and zero-step 
     assert.equal(coldSummary.savedTokens, 196000);
     assert.ok(coldSummary.savedPct > 89);
 
+    const froze = freezeConversationLedgerMetrics(dir, 'new-cold', {
+      plannerSteps: [
+        { inputTokens: 20000, cacheReadTokens: 0 },
+        { inputTokens: 2000, cacheReadTokens: 20000 },
+      ],
+    });
+    assert.equal(froze, true);
+    const frozenSummary = computeSavingsSummary({
+      pluginDataDir: dir,
+      readMetricsFn: () => null,
+    });
+    assert.equal(frozenSummary.hasData, true);
+    assert.equal(frozenSummary.totalActual, 24000);
+    assert.equal(frozenSummary.savedTokens, 196000);
+
     const lossDir = mkdtempSync(join(tmpdir(), 'dynctx-loss-'));
     try {
       appendLedgerEntry(lossDir, {
@@ -351,6 +629,36 @@ test('ledger: computes cold/hot counterfactual savings, net loss, and zero-step 
     const st = loadState(dir);
     assert.equal(st.handedOff['old-2'].handedOffAt, 123456);
     assert.equal(st.handoffTargets['new-cold'].fromConversationId, 'old-2');
+
+    const inPlaceDir = mkdtempSync(join(tmpdir(), 'dynctx-inplace-ledger-'));
+    try {
+      appendLedgerEntry(inPlaceDir, {
+        oldConversationId: 'conv-in-place',
+        newConversationId: 'conv-in-place',
+        mode: 'in_place',
+        afterStepIndex: 20,
+        triggerType: 'hot',
+        oldContextTokens: 300000,
+        idleMinutes: 2,
+      });
+      const inPlaceSummary = computeSavingsSummary({
+        pluginDataDir: inPlaceDir,
+        readMetricsFn: () => ({
+          plannerSteps: [
+            { stepIndex: 18, inputTokens: 10000, cacheReadTokens: 290000 },
+            { stepIndex: 22, inputTokens: 20000, cacheReadTokens: 0 },
+            { stepIndex: 24, inputTokens: 2000, cacheReadTokens: 20000 },
+          ],
+        }),
+      });
+      assert.equal(inPlaceSummary.hasData, true);
+      assert.equal(inPlaceSummary.countedHandoffs, 1);
+      assert.equal(inPlaceSummary.totalBaseline, 60000);
+      assert.equal(inPlaceSummary.totalActual, 24000);
+      assert.equal(inPlaceSummary.savedTokens, 36000);
+    } finally {
+      rmSync(inPlaceDir, { recursive: true, force: true });
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

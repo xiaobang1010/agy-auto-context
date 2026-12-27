@@ -99,6 +99,44 @@ export function resolveHandoffPath(pluginDataDir, conversationId) {
   return target;
 }
 
+export function resolveChainMarkdownPath(pluginDataDir, chainId) {
+  if (!pluginDataDir || !isValidConversationId(chainId)) return null;
+  const dir = resolve(pluginDataDir, 'chains');
+  const safeName = `${chainId.replace(/\//g, '_')}.md`;
+  const target = resolve(dir, safeName);
+  if (!isPathWithin(dir, target)) return null;
+  return target;
+}
+
+export function resolveChainJsonlPath(pluginDataDir, chainId) {
+  if (!pluginDataDir || !isValidConversationId(chainId)) return null;
+  const dir = resolve(pluginDataDir, 'chains');
+  const safeName = `${chainId.replace(/\//g, '_')}.jsonl`;
+  const target = resolve(dir, safeName);
+  if (!isPathWithin(dir, target)) return null;
+  return target;
+}
+
+export function resolveChainAssetsDir(pluginDataDir, chainId, conversationId = '') {
+  if (!pluginDataDir || !isValidConversationId(chainId)) return null;
+  const dir = resolve(pluginDataDir, 'chains');
+  const chainAssets = resolve(dir, `${chainId.replace(/\//g, '_')}_assets`);
+  if (!isPathWithin(dir, chainAssets)) return null;
+  if (!conversationId) return chainAssets;
+  if (!isValidConversationId(conversationId)) return null;
+  const target = resolve(chainAssets, conversationId.replace(/\//g, '_'));
+  if (!isPathWithin(chainAssets, target)) return null;
+  return target;
+}
+
+export function resolveConversationBrainDir({ conversationId = '', env = process.env } = {}) {
+  if (!isValidConversationId(conversationId)) return null;
+  const brainRoot = resolveBrainRoot(env);
+  const convDir = resolve(brainRoot, ...conversationId.split('/'));
+  if (!isPathWithin(brainRoot, convDir, { mustExist: true })) return null;
+  return realpathSync(convDir);
+}
+
 export function ensureDir(dirPath) {
   mkdirSync(dirPath, { recursive: true });
 }

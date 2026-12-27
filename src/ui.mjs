@@ -212,6 +212,12 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
   .toggle[aria-checked="false"]::after {
     left: 2px;
   }
+  .list-row.disabled-row {
+    opacity: 0.45;
+  }
+  .list-row.disabled-row .toggle {
+    cursor: not-allowed;
+  }
   .input-wrap {
     display: inline-flex;
     align-items: center;
@@ -229,6 +235,17 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     background: var(--background);
     border: 1px solid var(--border);
     border-radius: 7px;
+  }
+  .sel-input {
+    min-width: 132px;
+    padding: 5px 8px;
+    font: inherit;
+    font-size: 12px;
+    color: var(--foreground);
+    background: var(--background);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    cursor: pointer;
   }
   .unit {
     width: 30px;
@@ -293,6 +310,14 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
       <button id="btn-enabled" class="toggle" type="button" role="switch" aria-checked="true" aria-label="${initialMsg.autoContinue}"></button>
     </div>
 
+    <div id="row-native-compact" class="list-row">
+      <div class="row-meta">
+        <div id="lbl-native-compact" class="row-title">${initialMsg.nativeCompact}</div>
+        <div id="desc-native-compact" class="row-desc">${initialMsg.nativeCompactDesc}</div>
+      </div>
+      <button id="btn-native-compact" class="toggle" type="button" role="switch" aria-checked="true" aria-label="${initialMsg.nativeCompact}"></button>
+    </div>
+
     <div class="list-row">
       <div class="row-meta">
         <div id="lbl-max" class="row-title">${initialMsg.maxContext}</div>
@@ -324,6 +349,32 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
         <input id="in-min" class="num-input" type="number" min="50" max="2000" step="10" value="100" />
         <span class="unit">K</span>
       </span>
+    </div>
+
+    <div class="list-row">
+      <div class="row-meta">
+        <div id="lbl-compaction-model" class="row-title">${initialMsg.compactionModel}</div>
+        <div id="desc-compaction-model" class="row-desc">${initialMsg.compactionModelDesc}</div>
+      </div>
+      <select id="sel-compaction-model" class="sel-input" aria-label="${initialMsg.compactionModel}">
+        <option value="same">${initialMsg.optModelSame}</option>
+        <option value="flash">${initialMsg.optModelFlash}</option>
+        <option value="pro">${initialMsg.optModelPro}</option>
+        <option value="flash_lite">${initialMsg.optModelFlashLite}</option>
+        <option value="local">${initialMsg.optModelLocal}</option>
+      </select>
+    </div>
+
+    <div class="list-row">
+      <div class="row-meta">
+        <div id="lbl-old-action" class="row-title">${initialMsg.oldSessionAction}</div>
+        <div id="desc-old-action" class="row-desc">${initialMsg.oldSessionActionDesc}</div>
+      </div>
+      <select id="sel-old-action" class="sel-input" aria-label="${initialMsg.oldSessionAction}">
+        <option value="delete">${initialMsg.optOldDelete}</option>
+        <option value="archive">${initialMsg.optOldArchive}</option>
+        <option value="keep">${initialMsg.optOldKeep}</option>
+      </select>
     </div>
   </div>
 
@@ -357,7 +408,15 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
   let activeController = null;
   let editing = false;
   let latestMsg = DICT.en;
-  let lastConfig = { enabled: true, hotMaxContextK: 300, coldIdleMinutes: 45, coldMinContextK: 100 };
+  let lastConfig = {
+    enabled: true,
+    nativeCompact: true,
+    hotMaxContextK: 300,
+    coldIdleMinutes: 45,
+    coldMinContextK: 100,
+    compactionModel: 'same',
+    oldSessionAction: 'delete',
+  };
 
   function applyTheme(vars) {
     if (!vars || typeof vars !== 'object') return;
@@ -388,6 +447,9 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     $('lbl-enabled').textContent = msg.autoContinue;
     $('desc-enabled').textContent = msg.autoContinueDesc;
     $('btn-enabled').setAttribute('aria-label', msg.autoContinue);
+    $('lbl-native-compact').textContent = msg.nativeCompact;
+    $('desc-native-compact').textContent = msg.nativeCompactDesc;
+    $('btn-native-compact').setAttribute('aria-label', msg.nativeCompact);
     $('lbl-max').textContent = msg.maxContext;
     $('desc-max').textContent = msg.maxContextDesc;
     $('lbl-idle-lim').textContent = msg.idleDuration;
@@ -395,6 +457,22 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     $('lbl-min').textContent = msg.minTrigger;
     $('desc-min').textContent = msg.minTriggerDesc;
     $('unit-min').textContent = msg.unitMin;
+    $('lbl-compaction-model').textContent = msg.compactionModel;
+    $('desc-compaction-model').textContent = msg.compactionModelDesc;
+    const cmSel = $('sel-compaction-model');
+    cmSel.setAttribute('aria-label', msg.compactionModel);
+    cmSel.options[0].textContent = msg.optModelSame;
+    cmSel.options[1].textContent = msg.optModelFlash;
+    cmSel.options[2].textContent = msg.optModelPro;
+    cmSel.options[3].textContent = msg.optModelFlashLite;
+    cmSel.options[4].textContent = msg.optModelLocal;
+    $('lbl-old-action').textContent = msg.oldSessionAction;
+    $('desc-old-action').textContent = msg.oldSessionActionDesc;
+    const oaSel = $('sel-old-action');
+    oaSel.setAttribute('aria-label', msg.oldSessionAction);
+    oaSel.options[0].textContent = msg.optOldDelete;
+    oaSel.options[1].textContent = msg.optOldArchive;
+    oaSel.options[2].textContent = msg.optOldKeep;
   }
 
   function updateStatusBadge(cfg, cur, pct) {
@@ -426,10 +504,17 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     lastConfig = cfg;
 
     $('btn-enabled').setAttribute('aria-checked', cfg.enabled ? 'true' : 'false');
+    $('btn-native-compact').setAttribute('aria-checked', cfg.nativeCompact !== false ? 'true' : 'false');
+    const subDisabled = !cfg.enabled;
+    $('row-native-compact').classList.toggle('disabled-row', subDisabled);
+    $('btn-native-compact').disabled = subDisabled;
+    $('btn-native-compact').setAttribute('aria-disabled', subDisabled ? 'true' : 'false');
     if (!editing) {
       $('in-max').value = String(cfg.hotMaxContextK);
       $('in-idle').value = String(cfg.coldIdleMinutes);
       $('in-min').value = String(cfg.coldMinContextK);
+      $('sel-compaction-model').value = String(cfg.compactionModel || 'same');
+      $('sel-old-action').value = String(cfg.oldSessionAction || 'delete');
     }
 
     const cur = data.current || null;
@@ -562,12 +647,30 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
   $('btn-enabled').addEventListener('click', () => {
     const next = $('btn-enabled').getAttribute('aria-checked') !== 'true';
     $('btn-enabled').setAttribute('aria-checked', next ? 'true' : 'false');
+    $('row-native-compact').classList.toggle('disabled-row', !next);
+    $('btn-native-compact').disabled = !next;
+    $('btn-native-compact').setAttribute('aria-disabled', !next ? 'true' : 'false');
     pushConfig({ enabled: next });
+  });
+
+  $('btn-native-compact').addEventListener('click', () => {
+    if ($('btn-native-compact').disabled) return;
+    const next = $('btn-native-compact').getAttribute('aria-checked') !== 'true';
+    $('btn-native-compact').setAttribute('aria-checked', next ? 'true' : 'false');
+    pushConfig({ nativeCompact: next });
   });
 
   for (const id of ['in-max', 'in-idle', 'in-min']) {
     $(id).addEventListener('change', scheduleNumberSave);
   }
+
+  $('sel-compaction-model').addEventListener('change', () => {
+    pushConfig({ compactionModel: $('sel-compaction-model').value });
+  });
+
+  $('sel-old-action').addEventListener('change', () => {
+    pushConfig({ oldSessionAction: $('sel-old-action').value });
+  });
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {

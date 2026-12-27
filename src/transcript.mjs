@@ -31,6 +31,24 @@ export function extractUserText(rawContent) {
   return rawContent.trim();
 }
 
+export function extractEntryMediaPaths(entry) {
+  if (!entry || typeof entry !== 'object') return [];
+  const paths = [];
+  if (Array.isArray(entry.media)) {
+    for (const m of entry.media) {
+      const uri = typeof m?.uri === 'string' ? m.uri.trim() : '';
+      if (uri) paths.push(uri.replace(/^file:\/{2,3}/i, ''));
+    }
+  }
+  if (Array.isArray(entry.attachments)) {
+    for (const a of entry.attachments) {
+      const uri = typeof a?.uri === 'string' ? a.uri.trim() : (typeof a?.path === 'string' ? a.path.trim() : '');
+      if (uri) paths.push(uri.replace(/^file:\/{2,3}/i, ''));
+    }
+  }
+  return [...new Set(paths)];
+}
+
 export function hasAttachmentInEntry(entry) {
   if (!entry || typeof entry !== 'object') return false;
   if (Array.isArray(entry.media) && entry.media.length > 0) return true;
@@ -61,11 +79,24 @@ export function analyzeEntries(entries, { nowMs = Date.now() } = {}) {
   let totalInputTokens = 0;
   let totalCacheReadTokens = 0;
   let latestUserEntry = null;
+  let checkpointCount = 0;
+  let lastCheckpointStepIndex = -1;
+  let lastCheckpointTimestampMs = 0;
+  let lastCheckpointEntryIdx = -1;
+  let lastPlannerEntryIdx = -1;
 
-  for (const entry of entries) {
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i];
     if (!entry || typeof entry !== 'object') continue;
     if (entry.type === 'USER_INPUT') {
       latestUserEntry = entry;
+      continue;
+    }
+    if (entry.type === 'CHECKPOINT' && entry.status === 'DONE') {
+      checkpointCount += 1;
+      lastCheckpointStepIndex = Number.isFinite(Number(entry.step_index)) ? Number(entry.step_index) : i;
+      lastCheckpointTimestampMs = parseTimestampMs(entry) || lastCheckpointTimestampMs;
+      lastCheckpointEntryIdx = i;
       continue;
     }
     const isPlanner = entry.type === 'PLANNER_RESPONSE' || (entry.source === 'MODEL' && (
@@ -82,8 +113,9 @@ export function analyzeEntries(entries, { nowMs = Date.now() } = {}) {
 
     totalInputTokens += inputTokens;
     totalCacheReadTokens += cacheReadTokens;
+    lastPlannerEntryIdx = i;
     plannerSteps.push({
-      stepIndex: Number(entry.step_index) || plannerSteps.length,
+      stepIndex: Number.isFinite(Number(entry.step_index)) ? Number(entry.step_index) : plannerSteps.length,
       timestampMs: parseTimestampMs(entry),
       model: typeof entry.model === 'string' ? entry.model.trim() : '',
       inputTokens,
@@ -94,12 +126,16 @@ export function analyzeEntries(entries, { nowMs = Date.now() } = {}) {
   }
 
   const latestPlanner = plannerSteps.length > 0 ? plannerSteps[plannerSteps.length - 1] : null;
+  const hasFreshCheckpoint = lastCheckpointEntryIdx > lastPlannerEntryIdx;
   const totalAllInput = totalInputTokens + totalCacheReadTokens;
   const cacheHitRate = totalAllInput > 0 ? totalCacheReadTokens / totalAllInput : null;
-  const latestCacheHitRate = latestPlanner && latestPlanner.contextTokens > 0
+  const latestCacheHitRate = !hasFreshCheckpoint && latestPlanner && latestPlanner.contextTokens > 0
     ? latestPlanner.cacheReadTokens / latestPlanner.contextTokens
     : null;
-  const lastAssistantTimestampMs = latestPlanner?.timestampMs || 0;
+  const lastAssistantTimestampMs = Math.max(
+    latestPlanner?.timestampMs || 0,
+    hasFreshCheckpoint ? lastCheckpointTimestampMs : 0,
+  );
   const idleMinutes = lastAssistantTimestampMs > 0
     ? Math.max(0, (nowMs - lastAssistantTimestampMs) / 60000)
     : 0;
@@ -107,7 +143,11 @@ export function analyzeEntries(entries, { nowMs = Date.now() } = {}) {
   return {
     plannerSteps,
     plannerStepCount: plannerSteps.length,
-    contextTokens: latestPlanner?.contextTokens || 0,
+    contextTokens: hasFreshCheckpoint ? 0 : (latestPlanner?.contextTokens || 0),
+    checkpointCount,
+    lastCheckpointStepIndex,
+    lastCheckpointTimestampMs,
+    hasFreshCheckpoint,
     totalInputTokens,
     totalCacheReadTokens,
     cacheHitRate,
@@ -118,6 +158,7 @@ export function analyzeEntries(entries, { nowMs = Date.now() } = {}) {
     latestUserInput: latestUserEntry ? {
       text: extractUserText(latestUserEntry.content),
       hasAttachment: hasAttachmentInEntry(latestUserEntry),
+      mediaPaths: extractEntryMediaPaths(latestUserEntry),
       timestampMs: parseTimestampMs(latestUserEntry),
     } : null,
   };

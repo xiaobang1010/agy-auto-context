@@ -2,15 +2,21 @@ import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { loadConfig } from './config.mjs';
-import { buildHandoffMarkdown, writeHandoffFile } from './handoff.mjs';
-import { detectLocale, formatFallbackNoticeMarkdown, formatNoticeMarkdown } from './i18n.mjs';
+import {
+  detectLocale,
+  formatFallbackNoticeMarkdown,
+  formatInPlaceNoticeMarkdown,
+  formatNoticeMarkdown,
+} from './i18n.mjs';
 import { loadState, recordReminderState } from './ledger.mjs';
 import { ensureDir, readJsonSafe, resolvePluginDataDir, resolveSafeTranscriptPath } from './paths.mjs';
 import { evaluateHandoff, shouldEmitFallbackReminder } from './policy.mjs';
 import { bridgeInfoPath } from './sidecar.mjs';
 import { analyzeEntries, parseTranscriptEntries, resolveEffectiveModel } from './transcript.mjs';
 
-const BRIDGE_TIMEOUT_MS = 5000;
+const BRIDGE_HANDOFF_TIMEOUT_MS = 85000;
+const BRIDGE_INPLACE_TIMEOUT_MS = 6500;
+const BRIDGE_CLEANUP_TIMEOUT_MS = 2500;
 
 function logHookError(pluginDataDir, message) {
   try {
@@ -49,6 +55,21 @@ function buildFallbackOutput({ pluginDataDir, conversationId, lastAssistantTimes
   };
 }
 
+async function notifyDeferredCleanup({ bridge, conversationId, fetchImpl }) {
+  if (!bridge || !bridge.port || !bridge.token || !conversationId) return;
+  try {
+    await fetchImpl(`http://127.0.0.1:${bridge.port}/_internal/cleanup`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Bridge-Token': bridge.token,
+      },
+      body: JSON.stringify({ conversationId }),
+      signal: AbortSignal.timeout(BRIDGE_CLEANUP_TIMEOUT_MS),
+    });
+  } catch {}
+}
+
 export async function runPreInvocationHook({
   stdinPayload,
   env = process.env,
@@ -66,6 +87,8 @@ export async function runPreInvocationHook({
     if (!config.enabled) return {};
 
     const state = loadState(pluginDataDir);
+    if (state.internalHelpers?.[conversationId]) return {};
+
     const transcriptPath = resolveSafeTranscriptPath({
       conversationId,
       explicitPath: typeof stdinPayload.transcriptPath === 'string' ? stdinPayload.transcriptPath : '',
@@ -74,15 +97,24 @@ export async function runPreInvocationHook({
     const entries = transcriptPath ? parseTranscriptEntries(transcriptPath) : [];
     const metrics = analyzeEntries(entries, { nowMs });
 
+    const invocationNum = Number(stdinPayload.invocationNum) || 0;
+    const bridge = readJsonSafe(bridgeInfoPath(pluginDataDir), null);
+
+    if (invocationNum === 0 && metrics.plannerStepCount >= 1 && state.pendingCleanup?.[conversationId]) {
+      await notifyDeferredCleanup({ bridge, conversationId, fetchImpl });
+    }
+
     const lastUserInput = typeof stdinPayload.lastUserInput === 'string' ? stdinPayload.lastUserInput : '';
     const hasAttachment = Boolean(metrics.latestUserInput?.hasAttachment);
+    const attachmentPaths = Array.isArray(metrics.latestUserInput?.mediaPaths) ? metrics.latestUserInput.mediaPaths : [];
 
     const decision = evaluateHandoff({
       conversationId,
       rootConversationId: typeof stdinPayload.rootConversationId === 'string' ? stdinPayload.rootConversationId.trim() : '',
-      invocationNum: Number(stdinPayload.invocationNum) || 0,
+      invocationNum,
       lastUserInput,
       hasAttachment,
+      attachmentPaths,
       config,
       metrics,
       state,
@@ -98,7 +130,6 @@ export async function runPreInvocationHook({
       textSample: lastUserInput,
     });
 
-    const bridge = readJsonSafe(bridgeInfoPath(pluginDataDir), null);
     if (!bridge || !bridge.port || !bridge.token) {
       logHookError(pluginDataDir, `bridge unavailable for ${conversationId}`);
       return buildFallbackOutput({
@@ -115,21 +146,61 @@ export async function runPreInvocationHook({
       });
     }
 
+    if (config.nativeCompact && decision.triggerType === 'hot') {
+      try {
+        const inPlaceRes = await fetchImpl(`http://127.0.0.1:${bridge.port}/_internal/in-place-compact`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Bridge-Token': bridge.token,
+          },
+          body: JSON.stringify({
+            conversationId,
+            transcriptPath: transcriptPath || '',
+            triggerType: decision.triggerType,
+            contextTokens: decision.contextTokens,
+            idleMinutes: decision.idleMinutes,
+            currentUserInput: lastUserInput,
+            attachmentPaths,
+            locale,
+          }),
+          signal: AbortSignal.timeout(BRIDGE_INPLACE_TIMEOUT_MS),
+        });
+        const inPlaceData = await inPlaceRes.json().catch(() => null);
+        if (inPlaceRes.ok && inPlaceData?.ok && inPlaceData?.mode === 'in_place') {
+          const finalLocale = inPlaceData.locale || locale;
+          const notice = formatInPlaceNoticeMarkdown({
+            locale: finalLocale,
+            triggerType: decision.triggerType,
+            contextTokens: decision.contextTokens,
+            idleMinutes: decision.idleMinutes,
+          });
+          return {
+            terminationBehavior: 'terminate',
+            injectSteps: [
+              {
+                systemMessage: {
+                  systemMessage: '',
+                  metadata: {
+                    user_markdown: notice,
+                  },
+                },
+              },
+            ],
+          };
+        }
+        if (inPlaceData?.reason) {
+          logHookError(pluginDataDir, `in-place compact fallback for ${conversationId}: ${inPlaceData.reason}`);
+        }
+      } catch (err) {
+        logHookError(pluginDataDir, `in-place compact error for ${conversationId}: ${err?.message || err}`);
+      }
+    }
+
     const effectiveModel = resolveEffectiveModel({
       stdinModelName: stdinPayload.modelName || '',
       lastTranscriptModel: metrics.lastModel || '',
     });
-
-    const markdown = buildHandoffMarkdown({
-      conversationId,
-      triggerType: decision.triggerType,
-      contextTokens: decision.contextTokens,
-      idleMinutes: decision.idleMinutes,
-      entries,
-      currentUserInput: lastUserInput,
-      nowIso: new Date(nowMs).toISOString(),
-    });
-    const handoffPath = writeHandoffFile({ pluginDataDir, conversationId, markdown });
 
     let response;
     try {
@@ -141,15 +212,15 @@ export async function runPreInvocationHook({
         },
         body: JSON.stringify({
           oldConversationId: conversationId,
+          transcriptPath: transcriptPath || '',
           triggerType: decision.triggerType,
           contextTokens: decision.contextTokens,
           idleMinutes: decision.idleMinutes,
           model: effectiveModel,
-          handoffPath,
           currentUserInput: lastUserInput,
           locale,
         }),
-        signal: AbortSignal.timeout(BRIDGE_TIMEOUT_MS),
+        signal: AbortSignal.timeout(BRIDGE_HANDOFF_TIMEOUT_MS),
       });
       response = await res.json().catch(() => null);
       if (!res.ok || !response?.ok || !response?.newConversationId) {
