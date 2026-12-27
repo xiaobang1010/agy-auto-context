@@ -586,6 +586,11 @@ export function createSidecarServer({
           sendJson(res, 200, { ok: false, fallback: true, reason: 'disabled_by_config' });
           return;
         }
+        const triggerType = body.triggerType === 'cold' ? 'cold' : 'hot';
+        if (triggerType !== 'hot') {
+          sendJson(res, 200, { ok: false, fallback: true, reason: 'cold_requires_new_session' });
+          return;
+        }
         if (!desktopCompact || typeof desktopCompact.isSupported !== 'function' || !desktopCompact.isSupported()) {
           sendJson(res, 200, { ok: false, fallback: true, reason: 'unsupported_platform' });
           return;

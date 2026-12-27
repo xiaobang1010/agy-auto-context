@@ -146,7 +146,7 @@ export async function runPreInvocationHook({
       });
     }
 
-    if (config.nativeCompact) {
+    if (config.nativeCompact && decision.triggerType === 'hot') {
       try {
         const inPlaceRes = await fetchImpl(`http://127.0.0.1:${bridge.port}/_internal/in-place-compact`, {
           method: 'POST',

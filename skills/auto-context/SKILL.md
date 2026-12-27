@@ -22,7 +22,7 @@ Pass `--conversation <id>` to inspect a specific conversation; otherwise it defa
 node ../../src/cli.mjs config --enabled true --native-compact true --hot-max-k 300 --cold-idle-min 45 --cold-min-k 100 --compaction-model same --old-session delete --language auto
 ```
 - `--enabled`: `true` or `false`
-- `--native-compact`: `true` (use local desktop helper for in-place `/compact` + resend) or `false` (pure plugin new-conversation handoff)
+- `--native-compact`: `true` (use local desktop helper for in-place `/compact` + resend on hot-cache limit; cold-cache idle always opens a new conversation) or `false` (pure plugin new-conversation handoff)
 - `--hot-max-k`: `100` to `2000`
 - `--cold-idle-min`: `10` to `1440`
 - `--cold-min-k`: `50` to `2000` (must be `<= --hot-max-k`)

@@ -515,6 +515,30 @@ test('in-place native compact: runs desktop helper when enabled, completes with 
     assert.equal(fallbackOut.terminationBehavior, 'terminate');
     assert.equal(createdFallbackCount, 1);
     assert.equal(launchedJobs.length, 1);
+
+    preflightResult = { ok: true, composerEmpty: true, windowTitle: 'Cold Task' };
+    const coldConvId = '88888888-8888-8888-8888-888888888888';
+    const coldTxPath = writeSampleTranscript(appData, coldConvId, {
+      contextInput: 20000,
+      cacheRead: 130000,
+      tsIso: new Date(nowMs - 60 * 60000).toISOString(),
+      model: 'gemini-4-neon-high',
+    });
+    const coldOut = await runPreInvocationHook({
+      stdinPayload: {
+        conversationId: coldConvId,
+        rootConversationId: coldConvId,
+        invocationNum: 0,
+        lastUserInput: 'Cold cache must open new session',
+        modelName: 'auto',
+        transcriptPath: coldTxPath,
+      },
+      env,
+      nowMs,
+    });
+    assert.equal(coldOut.terminationBehavior, 'terminate');
+    assert.equal(createdFallbackCount, 2);
+    assert.equal(launchedJobs.length, 1);
   } finally {
     await handle.close();
     rmSync(root, { recursive: true, force: true });
