@@ -770,3 +770,107 @@ test('in-place native compact: runs at turn end, queues on window switch, never 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('handoff: inherits pinned, starred, and group annotations and fails open on error', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'dynctx-pin-'));
+  const appData = join(root, 'appdata');
+  const pluginData = join(root, 'pdata');
+  const pinnedConvId = '55555555-5555-5555-5555-555555555551';
+  const plainConvId = '55555555-5555-5555-5555-555555555552';
+  const failConvId = '55555555-5555-5555-5555-555555555553';
+  const tsIso = new Date(Date.now() - 60 * 60000).toISOString();
+
+  writeSampleTranscript(appData, pinnedConvId, { contextInput: 20000, cacheRead: 130000, tsIso });
+  writeSampleTranscript(appData, plainConvId, { contextInput: 20000, cacheRead: 130000, tsIso });
+  writeSampleTranscript(appData, failConvId, { contextInput: 20000, cacheRead: 130000, tsIso });
+
+  const env = { ANTIGRAVITY_APP_DATA_DIR: appData, PLUGIN_DATA: pluginData };
+  saveConfig(pluginData, { compactionModel: 'local', oldSessionAction: 'keep', nativeCompact: false });
+
+  const annotationUpdates = [];
+  let seq = 0;
+  const mockLsClient = {
+    async getConversation(id) {
+      if (id === pinnedConvId) {
+        return {
+          id,
+          metadata: { projectId: 'proj-pin' },
+          annotations: { title: 'Pinned Chat', pinned: true, starred: true, conversationGroupId: 'grp-1' },
+        };
+      }
+      if (id === failConvId) {
+        return {
+          id,
+          metadata: { projectId: 'proj-pin' },
+          annotations: { title: 'Fail Pin Chat', pinned: true },
+        };
+      }
+      return { id, metadata: { projectId: 'proj-pin' }, annotations: { title: 'Plain Chat' } };
+    },
+    async createConversation() {
+      seq += 1;
+      return { id: `66666666-6666-6666-6666-66666666666${seq}` };
+    },
+    async updateConversationAnnotations(id, annotations) {
+      annotationUpdates.push({ id, annotations });
+      if (id === '66666666-6666-6666-6666-666666666663') {
+        throw new Error('rpc failed');
+      }
+      return { id, annotations };
+    },
+  };
+
+  const handle = await startSidecar({
+    port: 0,
+    uiToken: 'ui-pin-tok',
+    pluginDataDir: pluginData,
+    lsClient: mockLsClient,
+    env,
+    registerSignals: false,
+  });
+
+  try {
+    const bridge = JSON.parse(readFileSync(bridgeInfoPath(pluginData), 'utf-8'));
+    const postHandoff = (oldConversationId) => fetch(`http://127.0.0.1:${bridge.port}/_internal/handoff`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Bridge-Token': bridge.token,
+      },
+      body: JSON.stringify({
+        oldConversationId,
+        triggerType: 'cold',
+        contextTokens: 150000,
+        idleMinutes: 60,
+        currentUserInput: 'Continue',
+        locale: 'zh-CN',
+      }),
+    });
+
+    const r1 = await (await postHandoff(pinnedConvId)).json();
+    assert.equal(r1.ok, true);
+    assert.equal(r1.newConversationId, '66666666-6666-6666-6666-666666666661');
+
+    const r2 = await (await postHandoff(plainConvId)).json();
+    assert.equal(r2.ok, true);
+    assert.equal(r2.newConversationId, '66666666-6666-6666-6666-666666666662');
+
+    const r3 = await (await postHandoff(failConvId)).json();
+    assert.equal(r3.ok, true);
+    assert.equal(r3.newConversationId, '66666666-6666-6666-6666-666666666663');
+
+    assert.deepEqual(annotationUpdates, [
+      {
+        id: '66666666-6666-6666-6666-666666666661',
+        annotations: { pinned: true, starred: true, conversationGroupId: 'grp-1' },
+      },
+      {
+        id: '66666666-6666-6666-6666-666666666663',
+        annotations: { pinned: true },
+      },
+    ]);
+  } finally {
+    await handle.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
