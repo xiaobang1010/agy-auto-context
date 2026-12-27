@@ -785,9 +785,9 @@ test('ledger: computes cold/hot counterfactual savings, net loss, and zero-step 
     });
     assert.equal(coldSummary.hasData, true);
     assert.equal(coldSummary.countedHandoffs, 1);
-    assert.equal(coldSummary.totalBaseline, 220000);
+    assert.equal(coldSummary.totalBaseline, 222000);
     assert.equal(coldSummary.totalActual, 24000);
-    assert.equal(coldSummary.savedTokens, 196000);
+    assert.equal(coldSummary.savedTokens, 198000);
     assert.ok(coldSummary.savedPct > 89);
 
     const froze = freezeConversationLedgerMetrics(dir, 'new-cold', {
@@ -803,7 +803,8 @@ test('ledger: computes cold/hot counterfactual savings, net loss, and zero-step 
     });
     assert.equal(frozenSummary.hasData, true);
     assert.equal(frozenSummary.totalActual, 24000);
-    assert.equal(frozenSummary.savedTokens, 196000);
+    assert.equal(frozenSummary.totalBaseline, 222000);
+    assert.equal(frozenSummary.savedTokens, 198000);
 
     const lossDir = mkdtempSync(join(tmpdir(), 'dynctx-loss-'));
     try {
@@ -861,9 +862,9 @@ test('ledger: computes cold/hot counterfactual savings, net loss, and zero-step 
       });
       assert.equal(inPlaceSummary.hasData, true);
       assert.equal(inPlaceSummary.countedHandoffs, 1);
-      assert.equal(inPlaceSummary.totalBaseline, 60000);
+      assert.equal(inPlaceSummary.totalBaseline, 62000);
       assert.equal(inPlaceSummary.totalActual, 57000);
-      assert.equal(inPlaceSummary.savedTokens, 3000);
+      assert.equal(inPlaceSummary.savedTokens, 5000);
 
       const unrelatedSummary = computeSavingsSummary({
         pluginDataDir: inPlaceDir,
@@ -951,6 +952,212 @@ test('policy & ledger: blocks duplicate compact while sent command is pending un
 
     clearInPlaceCompactPending(dir, convId);
     assert.equal(loadState(dir).inPlaceCompactPending[convId], undefined);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ledger: accumulates savings across multi-hop cold jumps, in-place compacts, per-window freeze, backup logs, and branch isolation', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dynctx-chain-savings-'));
+  try {
+    const seg1 = '11111111-aaaa-bbbb-cccc-000000000001';
+    const seg2 = '11111111-aaaa-bbbb-cccc-000000000002';
+    const seg3 = '11111111-aaaa-bbbb-cccc-000000000003';
+    const seg4 = '11111111-aaaa-bbbb-cccc-000000000004';
+    const sibling = '11111111-aaaa-bbbb-cccc-000000000099';
+
+    appendLedgerEntry(dir, {
+      oldConversationId: seg1,
+      newConversationId: seg1,
+      mode: 'in_place',
+      afterStepIndex: 10,
+      triggerType: 'hot',
+      oldContextTokens: 300000,
+      compactionCostTokens: 30000,
+      createdAt: 1000,
+    });
+    appendLedgerEntry(dir, {
+      oldConversationId: seg1,
+      newConversationId: seg2,
+      chainId: seg1,
+      triggerType: 'cold',
+      oldContextTokens: 200000,
+      idleMinutes: 60,
+      createdAt: 2000,
+    });
+    recordHandoffState(dir, {
+      oldConversationId: seg1,
+      newConversationId: seg2,
+      chainId: seg1,
+      segmentCount: 1,
+      nowMs: 2000,
+    });
+    appendLedgerEntry(dir, {
+      oldConversationId: seg1,
+      newConversationId: sibling,
+      chainId: seg1,
+      triggerType: 'cold',
+      oldContextTokens: 250000,
+      idleMinutes: 90,
+      createdAt: 2500,
+    });
+    appendLedgerEntry(dir, {
+      oldConversationId: seg2,
+      newConversationId: seg3,
+      chainId: seg1,
+      triggerType: 'cold',
+      oldContextTokens: 220000,
+      idleMinutes: 50,
+      createdAt: 3000,
+    });
+    recordHandoffState(dir, {
+      oldConversationId: seg2,
+      newConversationId: seg3,
+      chainId: seg1,
+      segmentCount: 2,
+      nowMs: 3000,
+    });
+    appendLedgerEntry(dir, {
+      oldConversationId: seg3,
+      newConversationId: seg3,
+      mode: 'in_place',
+      afterStepIndex: 50,
+      triggerType: 'hot',
+      oldContextTokens: 320000,
+      compactionCostTokens: 35000,
+      createdAt: 4000,
+    });
+    appendLedgerEntry(dir, {
+      oldConversationId: seg3,
+      newConversationId: seg4,
+      chainId: seg1,
+      triggerType: 'cold',
+      oldContextTokens: 200000,
+      idleMinutes: 55,
+      createdAt: 5000,
+    });
+    recordHandoffState(dir, {
+      oldConversationId: seg3,
+      newConversationId: seg4,
+      chainId: seg1,
+      segmentCount: 3,
+      nowMs: 5000,
+    });
+
+    const metricsByConv = {
+      [seg1]: {
+        checkpoints: [{ stepIndex: 10, inputTokens: 3000, cacheReadTokens: 270000 }],
+        plannerSteps: [
+          { stepIndex: 5, inputTokens: 10000, cacheReadTokens: 280000 },
+          { stepIndex: 12, inputTokens: 30000, cacheReadTokens: 0 },
+          { stepIndex: 14, inputTokens: 10000, cacheReadTokens: 30000 },
+          { stepIndex: 16, inputTokens: 10000, cacheReadTokens: 40000 },
+        ],
+      },
+      [seg2]: {
+        plannerSteps: [
+          { stepIndex: 1, inputTokens: 20000, cacheReadTokens: 0 },
+          { stepIndex: 2, inputTokens: 100000, cacheReadTokens: 20000 },
+          { stepIndex: 3, inputTokens: 100000, cacheReadTokens: 120000 },
+        ],
+      },
+      [seg3]: {
+        checkpoints: [
+          { stepIndex: 50, inputTokens: 3000, cacheReadTokens: 320000 },
+          { stepIndex: 80, inputTokens: 200000, cacheReadTokens: 0 },
+        ],
+        plannerSteps: [
+          { stepIndex: 1, inputTokens: 20000, cacheReadTokens: 0 },
+          { stepIndex: 2, inputTokens: 5000, cacheReadTokens: 20000 },
+          { stepIndex: 52, inputTokens: 20000, cacheReadTokens: 0 },
+          { stepIndex: 54, inputTokens: 5000, cacheReadTokens: 20000 },
+          { stepIndex: 82, inputTokens: 25000, cacheReadTokens: 0 },
+        ],
+      },
+      [seg4]: {
+        plannerSteps: [
+          { stepIndex: 1, inputTokens: 20000, cacheReadTokens: 0 },
+        ],
+      },
+      [sibling]: {
+        plannerSteps: [
+          { stepIndex: 1, inputTokens: 15000, cacheReadTokens: 0 },
+        ],
+      },
+    };
+
+    const seg2Summary = computeSavingsSummary({
+      pluginDataDir: dir,
+      conversationId: seg2,
+      readMetricsFn: (id) => metricsByConv[id] || null,
+    });
+    assert.equal(seg2Summary.countedHandoffs, 2);
+    assert.ok(seg2Summary.savedTokens > 200000);
+
+    const seg4Summary = computeSavingsSummary({
+      pluginDataDir: dir,
+      conversationId: seg4,
+      readMetricsFn: (id) => metricsByConv[id] || null,
+    });
+    assert.equal(seg4Summary.countedHandoffs, 5);
+
+    const seg1Saved = (30000 - 30000) + 2 * 0.1 * (300000 - 30000) - 30000;
+    const seg2Saved = (200000 - 20000) + 2 * 0.1 * (200000 - 20000);
+    const seg3ColdSaved = (220000 - 20000) + 1 * 0.1 * (220000 - 20000);
+    const seg3InPlaceSaved = (32000 - 20000) + 1 * 0.1 * (320000 - 20000) - 35000;
+    const seg4Saved = 200000 - 20000;
+    const expectedTotalSaved = seg1Saved + seg2Saved + seg3ColdSaved + seg3InPlaceSaved + seg4Saved;
+    assert.equal(seg4Summary.savedTokens, expectedTotalSaved);
+
+    const seg4ZeroSteps = computeSavingsSummary({
+      pluginDataDir: dir,
+      conversationId: seg4,
+      readMetricsFn: (id) => (id === seg4 ? { plannerSteps: [] } : (metricsByConv[id] || null)),
+    });
+    assert.equal(seg4ZeroSteps.hasData, true);
+    assert.equal(seg4ZeroSteps.countedHandoffs, 4);
+    assert.equal(seg4ZeroSteps.savedTokens, expectedTotalSaved - seg4Saved);
+
+    freezeConversationLedgerMetrics(dir, seg1, metricsByConv[seg1]);
+    freezeConversationLedgerMetrics(dir, seg2, metricsByConv[seg2]);
+    freezeConversationLedgerMetrics(dir, seg3, metricsByConv[seg3]);
+    const frozenSeg4Summary = computeSavingsSummary({
+      pluginDataDir: dir,
+      conversationId: seg4,
+      readMetricsFn: (id) => (id === seg4 ? metricsByConv[seg4] : null),
+    });
+    assert.equal(frozenSeg4Summary.countedHandoffs, 5);
+    assert.equal(frozenSeg4Summary.savedTokens, expectedTotalSaved);
+    assert.equal(frozenSeg4Summary.totalActual, seg4Summary.totalActual);
+    assert.equal(frozenSeg4Summary.totalBaseline, seg4Summary.totalBaseline);
+
+    const siblingSummary = computeSavingsSummary({
+      pluginDataDir: dir,
+      conversationId: sibling,
+      readMetricsFn: (id) => metricsByConv[id] || null,
+    });
+    assert.equal(siblingSummary.countedHandoffs, 2);
+    assert.equal(siblingSummary.savedTokens, seg1Saved + (250000 - 15000));
+
+    const backupDir = join(dir, 'chains', `${seg1}_assets`, seg2, 'logs');
+    mkdirSync(backupDir, { recursive: true });
+    writeFileSync(
+      join(backupDir, 'transcript.jsonl'),
+      `${[
+        JSON.stringify({ step_index: 1, type: 'PLANNER_RESPONSE', input_tokens: 20000, cache_read_tokens: 0 }),
+        JSON.stringify({ step_index: 2, type: 'PLANNER_RESPONSE', input_tokens: 100000, cache_read_tokens: 20000 }),
+        JSON.stringify({ step_index: 3, type: 'PLANNER_RESPONSE', input_tokens: 100000, cache_read_tokens: 120000 }),
+      ].join('\n')}\n`,
+      'utf-8',
+    );
+    const emptyAppData = join(dir, 'empty-appdata');
+    const backupReadSummary = computeSavingsSummary({
+      pluginDataDir: dir,
+      conversationId: seg2,
+      env: { ANTIGRAVITY_APP_DATA_DIR: emptyAppData },
+    });
+    assert.equal(backupReadSummary.countedHandoffs, 2);
+    assert.equal(backupReadSummary.savedTokens, seg1Saved + seg2Saved);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
