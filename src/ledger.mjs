@@ -45,6 +45,9 @@ export function appendLedgerEntry(pluginDataDir, entry) {
       record.afterStepIndex = Number(entry.afterStepIndex);
     }
   }
+  if (Number(entry.compactionCostTokens) > 0) {
+    record.compactionCostTokens = Math.round(Number(entry.compactionCostTokens));
+  }
   ledger.entries.push(record);
   if (ledger.entries.length > MAX_LEDGER_ENTRIES) {
     ledger.entries = ledger.entries.slice(-MAX_LEDGER_ENTRIES);
@@ -219,8 +222,9 @@ export function saveDetectedLocale(pluginDataDir, locale) {
   return state;
 }
 
-export function computeSavingsSummary({ pluginDataDir, env = process.env, readMetricsFn = null } = {}) {
+export function computeSavingsSummary({ pluginDataDir, conversationId = '', env = process.env, readMetricsFn = null } = {}) {
   const ledger = loadLedger(pluginDataDir);
+  const filterConvId = typeof conversationId === 'string' ? conversationId.trim() : '';
   let totalActual = 0;
   let totalBaseline = 0;
   let countedHandoffs = 0;
@@ -235,22 +239,33 @@ export function computeSavingsSummary({ pluginDataDir, env = process.env, readMe
   for (let i = 0; i < ledger.entries.length; i += 1) {
     const entry = ledger.entries[i];
     if (!entry?.newConversationId) continue;
+    if (filterConvId && entry.newConversationId !== filterConvId) continue;
     const baseCtx = Number(entry.oldContextTokens) || 0;
     if (baseCtx <= 0) continue;
 
     const metrics = reader(entry.newConversationId);
     let steps = metrics?.plannerSteps;
-    if (entry.mode === 'in_place' && Array.isArray(steps) && Number.isFinite(Number(entry.afterStepIndex))) {
-      const minStep = Number(entry.afterStepIndex);
-      let maxStep = Infinity;
-      for (let j = i + 1; j < ledger.entries.length; j += 1) {
-        const nextEntry = ledger.entries[j];
-        if (nextEntry?.mode === 'in_place' && nextEntry.newConversationId === entry.newConversationId && Number.isFinite(Number(nextEntry.afterStepIndex))) {
-          maxStep = Number(nextEntry.afterStepIndex);
-          break;
-        }
+    const minStep = entry.mode === 'in_place' && Number.isFinite(Number(entry.afterStepIndex))
+      ? Number(entry.afterStepIndex)
+      : -Infinity;
+    let maxStep = Infinity;
+    for (let j = i + 1; j < ledger.entries.length; j += 1) {
+      const nextEntry = ledger.entries[j];
+      if (nextEntry?.mode === 'in_place' && nextEntry.newConversationId === entry.newConversationId && Number.isFinite(Number(nextEntry.afterStepIndex))) {
+        maxStep = Number(nextEntry.afterStepIndex);
+        break;
       }
+    }
+    if (Array.isArray(steps) && (minStep > -Infinity || maxStep < Infinity)) {
       steps = steps.filter((s) => Number(s.stepIndex) > minStep && Number(s.stepIndex) < maxStep);
+    }
+
+    let compactionCost = Number(entry.compactionCostTokens) > 0 ? Number(entry.compactionCostTokens) : 0;
+    if (compactionCost === 0 && entry.mode === 'in_place' && Array.isArray(metrics?.checkpoints) && Number.isFinite(Number(entry.afterStepIndex))) {
+      const cp = metrics.checkpoints.find((c) => Number(c.stepIndex) === Number(entry.afterStepIndex));
+      if (cp) {
+        compactionCost = (Number(cp.inputTokens) || 0) + CACHE_READ_WEIGHT * (Number(cp.cacheReadTokens) || 0);
+      }
     }
 
     let actual = 0;
@@ -267,6 +282,8 @@ export function computeSavingsSummary({ pluginDataDir, env = process.env, readMe
     } else {
       continue;
     }
+
+    actual += compactionCost;
 
     const baseline = entry.triggerType === 'cold'
       ? baseCtx + Math.max(0, n - 1) * CACHE_READ_WEIGHT * baseCtx

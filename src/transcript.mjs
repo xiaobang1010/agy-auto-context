@@ -76,6 +76,7 @@ function toNonNegNumber(val) {
 
 export function analyzeEntries(entries, { nowMs = Date.now() } = {}) {
   const plannerSteps = [];
+  const checkpoints = [];
   let totalInputTokens = 0;
   let totalCacheReadTokens = 0;
   let latestUserEntry = null;
@@ -96,9 +97,16 @@ export function analyzeEntries(entries, { nowMs = Date.now() } = {}) {
     }
     if (entry.type === 'CHECKPOINT' && entry.status === 'DONE') {
       checkpointCount += 1;
-      lastCheckpointStepIndex = Number.isFinite(Number(entry.step_index)) ? Number(entry.step_index) : i;
+      const cpStepIndex = Number.isFinite(Number(entry.step_index)) ? Number(entry.step_index) : i;
+      lastCheckpointStepIndex = cpStepIndex;
       lastCheckpointTimestampMs = parseTimestampMs(entry) || lastCheckpointTimestampMs;
       lastCheckpointEntryIdx = i;
+      checkpoints.push({
+        stepIndex: cpStepIndex,
+        inputTokens: toNonNegNumber(entry.input_tokens),
+        cacheReadTokens: toNonNegNumber(entry.cache_read_tokens),
+        outputTokens: toNonNegNumber(entry.output_tokens),
+      });
       continue;
     }
     const isPlanner = entry.type === 'PLANNER_RESPONSE' || (entry.source === 'MODEL' && (
@@ -159,6 +167,7 @@ export function analyzeEntries(entries, { nowMs = Date.now() } = {}) {
     latestPlannerStepIndex: latestPlanner ? latestPlanner.stepIndex : -1,
     latestPlannerHasToolCalls: Boolean(latestPlanner?.hasToolCalls),
     hasRunningSteps,
+    checkpoints,
     checkpointCount,
     lastCheckpointStepIndex,
     lastCheckpointTimestampMs,
