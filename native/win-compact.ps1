@@ -528,9 +528,10 @@ $lsAddress = if ($payload.lsAddress) { [string]$payload.lsAddress } else { '' }
 $csrfToken = if ($payload.csrfToken) { [string]$payload.csrfToken } else { '' }
 $userInput = if ($null -ne $payload.currentUserInput) { [string]$payload.currentUserInput } else { '' }
 $attachments = if ($null -ne $payload.attachmentPaths) { @($payload.attachmentPaths) } else { @() }
+$origin = if ($payload.origin) { [string]$payload.origin } else { 'pre_invocation' }
 $baselineCheckpoints = if ($null -ne $payload.baselineCheckpointCount) { [int]$payload.baselineCheckpointCount } else { (Get-CheckpointSnapshot -TranscriptPath $txPath).count }
 
-Write-Log -LogPath $logPath -Message "compact start conv=$convId baselineCheckpoints=$baselineCheckpoints attachments=$($attachments.Count)"
+Write-Log -LogPath $logPath -Message "compact start origin=$origin conv=$convId baselineCheckpoints=$baselineCheckpoints attachments=$($attachments.Count)"
 
 try {
   $idleReady = $false

@@ -6,6 +6,13 @@
         "command": "node ./src/hook.mjs",
         "timeout": 90
       }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./src/stop_hook.mjs",
+        "timeout": 10
+      }
     ]
   }
 }

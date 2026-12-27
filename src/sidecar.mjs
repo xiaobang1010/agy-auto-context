@@ -657,6 +657,7 @@ export function createSidecarServer({
             : [],
           baselineCheckpointCount,
           triggerType: body.triggerType === 'cold' ? 'cold' : 'hot',
+          origin: body.origin === 'stop' ? 'stop' : 'pre_invocation',
           contextTokens: Number(body.contextTokens) || 0,
           idleMinutes: Number(body.idleMinutes) || 0,
           logPath: join(pluginDataDir, 'desktop-compact.log'),

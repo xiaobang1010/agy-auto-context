@@ -1,0 +1,128 @@
+import { appendFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { loadConfig } from './config.mjs';
+import { detectLocale } from './i18n.mjs';
+import { loadState } from './ledger.mjs';
+import { ensureDir, readJsonSafe, resolvePluginDataDir, resolveSafeTranscriptPath } from './paths.mjs';
+import { evaluateStopCompact } from './policy.mjs';
+import { bridgeInfoPath } from './sidecar.mjs';
+import { analyzeEntries, parseTranscriptEntries } from './transcript.mjs';
+
+const BRIDGE_STOP_COMPACT_TIMEOUT_MS = 6500;
+
+function logStopHook(pluginDataDir, message) {
+  try {
+    ensureDir(pluginDataDir);
+    appendFileSync(join(pluginDataDir, 'hook.log'), `${new Date().toISOString()} [stop] ${message}\n`, 'utf-8');
+  } catch {}
+}
+
+export async function runStopHook({
+  stdinPayload,
+  env = process.env,
+  fetchImpl = globalThis.fetch,
+  nowMs = Date.now(),
+} = {}) {
+  const pluginDataDir = resolvePluginDataDir(env);
+  try {
+    if (!stdinPayload || typeof stdinPayload !== 'object') return {};
+
+    const conversationId = typeof stdinPayload.conversationId === 'string' ? stdinPayload.conversationId.trim() : '';
+    if (!conversationId) return {};
+
+    const config = loadConfig(pluginDataDir);
+    if (!config.enabled || !config.nativeCompact) return {};
+
+    const state = loadState(pluginDataDir);
+    if (state.internalHelpers?.[conversationId]) return {};
+
+    const transcriptPath = resolveSafeTranscriptPath({
+      conversationId,
+      explicitPath: typeof stdinPayload.transcriptPath === 'string' ? stdinPayload.transcriptPath : '',
+      env,
+    });
+    const entries = transcriptPath ? parseTranscriptEntries(transcriptPath) : [];
+    const metrics = analyzeEntries(entries, { nowMs });
+
+    const decision = evaluateStopCompact({
+      conversationId,
+      rootConversationId: typeof stdinPayload.rootConversationId === 'string' ? stdinPayload.rootConversationId.trim() : '',
+      terminationReason: typeof stdinPayload.terminationReason === 'string' ? stdinPayload.terminationReason.trim() : '',
+      fullyIdle: stdinPayload.fullyIdle,
+      config,
+      metrics,
+      state,
+      nowMs,
+    });
+    if (!decision.shouldCompact) return {};
+
+    const bridge = readJsonSafe(bridgeInfoPath(pluginDataDir), null);
+    if (!bridge || !bridge.port || !bridge.token) {
+      logStopHook(pluginDataDir, `bridge unavailable for ${conversationId}`);
+      return {};
+    }
+
+    const locale = detectLocale({
+      configLanguage: config.language,
+      detectedLocale: state.detectedLocale,
+      env,
+    });
+
+    try {
+      const res = await fetchImpl(`http://127.0.0.1:${bridge.port}/_internal/in-place-compact`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Bridge-Token': bridge.token,
+        },
+        body: JSON.stringify({
+          conversationId,
+          transcriptPath: transcriptPath || '',
+          triggerType: 'hot',
+          origin: 'stop',
+          contextTokens: decision.contextTokens,
+          idleMinutes: decision.idleMinutes,
+          currentUserInput: '',
+          attachmentPaths: [],
+          locale,
+        }),
+        signal: AbortSignal.timeout(BRIDGE_STOP_COMPACT_TIMEOUT_MS),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) {
+        logStopHook(pluginDataDir, `skipped for ${conversationId}: ${data?.reason || `HTTP ${res.status}`}`);
+      }
+    } catch (err) {
+      logStopHook(pluginDataDir, `request failed for ${conversationId}: ${err?.message || err}`);
+    }
+
+    return {};
+  } catch (err) {
+    logStopHook(pluginDataDir, `unhandled error: ${err?.message || err}`);
+    return {};
+  }
+}
+
+async function readStdin() {
+  const chunks = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(chunk);
+  }
+  const raw = Buffer.concat(chunks).toString('utf-8').trim();
+  if (!raw) return null;
+  return JSON.parse(raw);
+}
+
+const isDirectRun = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (isDirectRun) {
+  readStdin()
+    .then((payload) => runStopHook({ stdinPayload: payload }))
+    .then((out) => {
+      process.stdout.write(`${JSON.stringify(out || {})}\n`);
+    })
+    .catch((err) => {
+      logStopHook(resolvePluginDataDir(process.env), `stdin error: ${err?.message || err}`);
+      process.stdout.write('{}\n');
+    });
+}
