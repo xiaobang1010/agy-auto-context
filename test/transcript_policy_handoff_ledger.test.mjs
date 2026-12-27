@@ -20,6 +20,7 @@ import {
   loadState,
   markInPlaceCompactPending,
   recordHandoffState,
+  resolveCacheReadWeight,
 } from '../src/ledger.mjs';
 import {
   evaluateHandoff,
@@ -1216,7 +1217,7 @@ test('transcript and ledger: detects cache reset and prices mid-session full mis
       createdAt: t0,
     });
     const avoidedPrefix = 200000 - 20000;
-    const expectedSaved = (200000 - 20000) + 0.1 * avoidedPrefix + 1.0 * avoidedPrefix;
+    const expectedSaved = (200000 - 20000) + 0.05 * avoidedPrefix + 1.0 * avoidedPrefix;
     const liveSummary = computeSavingsSummary({
       pluginDataDir: dir,
       conversationId: 'new-miss',
@@ -1231,6 +1232,47 @@ test('transcript and ledger: detects cache reset and prices mid-session full mis
       readMetricsFn: () => null,
     });
     assert.equal(frozenSummary.savedTokens, expectedSaved);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ledger: applies model-aware cache read weights for Gemini 4 vs Claude', () => {
+  assert.equal(resolveCacheReadWeight('gemini-4-neon-high'), 0.05);
+  assert.equal(resolveCacheReadWeight('gemini-helium-high'), 0.05);
+  assert.equal(resolveCacheReadWeight('gemini-4-carbon-medium'), 0.05);
+  assert.equal(resolveCacheReadWeight('claude-opus-5-5'), 0.1);
+  assert.equal(resolveCacheReadWeight('claude-sonnet-5-5'), 0.1);
+  assert.equal(resolveCacheReadWeight(''), 0.1);
+
+  const dir = mkdtempSync(join(tmpdir(), 'agy-ac-model-weight-'));
+  try {
+    appendLedgerEntry(dir, {
+      oldConversationId: 'conv-g4',
+      newConversationId: 'conv-g4',
+      mode: 'in_place',
+      afterStepIndex: 10,
+      triggerType: 'hot',
+      oldContextTokens: 320000,
+      compactionCostTokens: 35000,
+      createdAt: 1000,
+    });
+    const g4Metrics = {
+      checkpoints: [{ stepIndex: 10, inputTokens: 3000, cacheReadTokens: 320000 }],
+      plannerSteps: [
+        { stepIndex: 11, model: 'gemini-helium-high', inputTokens: 20000, cacheReadTokens: 0 },
+        { stepIndex: 12, model: 'gemini-helium-high', inputTokens: 2000, cacheReadTokens: 22000 },
+        { stepIndex: 13, model: 'gemini-helium-high', inputTokens: 2000, cacheReadTokens: 24000 },
+      ],
+    };
+    const g4Summary = computeSavingsSummary({
+      pluginDataDir: dir,
+      conversationId: 'conv-g4',
+      readMetricsFn: () => g4Metrics,
+    });
+    const expectedCompCost = 3000 + 0.05 * 320000;
+    const expectedG4Saved = (0.05 * 320000 - 20000) + 2 * 0.05 * (320000 - 20000) - expectedCompCost;
+    assert.equal(g4Summary.savedTokens, expectedG4Saved);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

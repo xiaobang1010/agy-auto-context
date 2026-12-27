@@ -4,7 +4,16 @@ import { readJsonSafe, resolveChainAssetsDir, resolveSafeTranscriptPath, writeJs
 import { analyzeTranscript } from './transcript.mjs';
 
 const MAX_LEDGER_ENTRIES = 500;
-const CACHE_READ_WEIGHT = 0.1;
+const DEFAULT_CACHE_READ_WEIGHT = 0.1;
+const GEMINI_4_CACHE_READ_WEIGHT = 0.05;
+const GEMINI_4_MODEL_RE = /\bgemini(?:[-_\s]4\b|[-_\s](?:4[-_\s])?(?:neon|carbon|helium|hydrogen|argon)\b)/i;
+
+export function resolveCacheReadWeight(model) {
+  const m = typeof model === 'string' ? model.trim() : '';
+  if (!m) return DEFAULT_CACHE_READ_WEIGHT;
+  if (GEMINI_4_MODEL_RE.test(m)) return GEMINI_4_CACHE_READ_WEIGHT;
+  return DEFAULT_CACHE_READ_WEIGHT;
+}
 
 function ledgerPath(pluginDataDir) {
   return join(pluginDataDir, 'ledger.json');
@@ -92,44 +101,53 @@ function sliceEntrySteps(entries, index, metrics) {
   });
 }
 
-function resolveEntryCompactionCost(entry, metrics) {
-  let compactionCost = Number(entry?.compactionCostTokens) > 0 ? Number(entry.compactionCostTokens) : 0;
-  if (compactionCost === 0 && entry?.mode === 'in_place' && Array.isArray(metrics?.checkpoints) && Number.isFinite(Number(entry.afterStepIndex))) {
+function resolveEntryCompactionCost(entry, metrics, cacheReadWeight = DEFAULT_CACHE_READ_WEIGHT) {
+  if (entry?.mode === 'in_place' && Array.isArray(metrics?.checkpoints) && Number.isFinite(Number(entry.afterStepIndex))) {
     const cp = metrics.checkpoints.find((c) => Number(c?.stepIndex) === Number(entry.afterStepIndex));
     if (cp) {
-      compactionCost = (Number(cp.inputTokens) || 0) + CACHE_READ_WEIGHT * (Number(cp.cacheReadTokens) || 0);
+      return (Number(cp.inputTokens) || 0) + cacheReadWeight * (Number(cp.cacheReadTokens) || 0);
     }
   }
-  return compactionCost;
+  return Number(entry?.compactionCostTokens) > 0 ? Number(entry.compactionCostTokens) : 0;
 }
 
 function summarizeSteps(steps) {
   let actualSteps = 0;
   let midCacheMissCount = 0;
+  let prefixWeightSum = 0;
   for (let i = 0; i < steps.length; i += 1) {
     const s = steps[i];
     const inputTokens = Number(s.inputTokens) || 0;
     const cacheReadTokens = Number(s.cacheReadTokens) || 0;
-    actualSteps += inputTokens + CACHE_READ_WEIGHT * cacheReadTokens;
-    if (i > 0 && cacheReadTokens === 0 && inputTokens >= 20000) {
-      const prev = steps[i - 1];
-      const prevContext = (Number(prev?.inputTokens) || 0) + (Number(prev?.cacheReadTokens) || 0);
-      const prevModel = typeof prev?.model === 'string' ? prev.model.trim() : '';
-      const curModel = typeof s?.model === 'string' ? s.model.trim() : '';
-      if (inputTokens >= prevContext * 0.5 || (prevModel && curModel && prevModel !== curModel)) {
-        midCacheMissCount += 1;
+    const stepWeight = resolveCacheReadWeight(s.model);
+    actualSteps += inputTokens + stepWeight * cacheReadTokens;
+    if (i > 0) {
+      let isMidMiss = false;
+      if (cacheReadTokens === 0 && inputTokens >= 20000) {
+        const prev = steps[i - 1];
+        const prevContext = (Number(prev?.inputTokens) || 0) + (Number(prev?.cacheReadTokens) || 0);
+        const prevModel = typeof prev?.model === 'string' ? prev.model.trim() : '';
+        const curModel = typeof s?.model === 'string' ? s.model.trim() : '';
+        if (inputTokens >= prevContext * 0.5 || (prevModel && curModel && prevModel !== curModel)) {
+          midCacheMissCount += 1;
+          isMidMiss = true;
+        }
       }
+      prefixWeightSum += isMidMiss ? 1 : stepWeight;
     }
   }
   const first = steps[0];
   const firstInput = Number(first?.inputTokens) || 0;
   const firstCache = Number(first?.cacheReadTokens) || 0;
+  const firstWeight = resolveCacheReadWeight(first?.model);
   return {
     stepCount: steps.length,
     actualSteps,
-    firstActual: firstInput + CACHE_READ_WEIGHT * firstCache,
+    firstActual: firstInput + firstWeight * firstCache,
+    firstWeight,
     seedContext: firstInput + firstCache,
     midCacheMissCount,
+    prefixWeightSum,
   };
 }
 
@@ -204,10 +222,12 @@ export function freezeConversationLedgerMetrics(pluginDataDir, conversationId, m
     entry.frozenActual = stats.actualSteps;
     entry.frozenStepCount = stats.stepCount;
     entry.frozenFirstActual = stats.firstActual;
+    entry.frozenFirstWeight = stats.firstWeight;
     entry.frozenSeedContext = stats.seedContext;
     entry.frozenMidCacheMissCount = stats.midCacheMissCount;
-    const compCost = resolveEntryCompactionCost(entry, metrics);
-    if (compCost > 0 && !(Number(entry.compactionCostTokens) > 0)) {
+    entry.frozenPrefixWeightSum = stats.prefixWeightSum;
+    const compCost = resolveEntryCompactionCost(entry, metrics, stats.firstWeight);
+    if (compCost > 0) {
       entry.compactionCostTokens = Math.round(compCost);
     }
     changed = true;
@@ -521,24 +541,30 @@ export function computeSavingsSummary({ pluginDataDir, conversationId = '', env 
 
     const metrics = getMetrics(entry.newConversationId, entry.chainId || '');
     const steps = sliceEntrySteps(ledger.entries, i, metrics);
-    const compactionCost = resolveEntryCompactionCost(entry, metrics);
 
     let actualSteps = 0;
     let n = 0;
     let firstActual = null;
+    let firstWeight = DEFAULT_CACHE_READ_WEIGHT;
     let seedContext = null;
     let midCacheMissCount = 0;
+    let prefixWeightSum = null;
 
     if (steps.length > 0) {
       const stats = summarizeSteps(steps);
       actualSteps = stats.actualSteps;
       n = stats.stepCount;
       firstActual = stats.firstActual;
+      firstWeight = stats.firstWeight;
       seedContext = stats.seedContext;
       midCacheMissCount = stats.midCacheMissCount;
+      prefixWeightSum = stats.prefixWeightSum;
     } else if (Number(entry.frozenStepCount) > 0 && Number.isFinite(Number(entry.frozenActual))) {
       actualSteps = Number(entry.frozenActual);
       n = Number(entry.frozenStepCount);
+      if (Number.isFinite(Number(entry.frozenFirstWeight)) && Number(entry.frozenFirstWeight) > 0) {
+        firstWeight = Number(entry.frozenFirstWeight);
+      }
       if (Number.isFinite(Number(entry.frozenFirstActual)) && Number.isFinite(Number(entry.frozenSeedContext))) {
         firstActual = Number(entry.frozenFirstActual);
         seedContext = Number(entry.frozenSeedContext);
@@ -546,23 +572,29 @@ export function computeSavingsSummary({ pluginDataDir, conversationId = '', env 
       if (Number(entry.frozenMidCacheMissCount) > 0) {
         midCacheMissCount = Number(entry.frozenMidCacheMissCount);
       }
+      if (Number.isFinite(Number(entry.frozenPrefixWeightSum)) && Number(entry.frozenPrefixWeightSum) >= 0) {
+        prefixWeightSum = Number(entry.frozenPrefixWeightSum);
+      }
     } else {
       continue;
     }
 
+    const compactionCost = resolveEntryCompactionCost(entry, metrics, firstWeight);
     const actual = actualSteps + compactionCost;
-    const firstBase = entry.triggerType === 'cold' ? baseCtx : CACHE_READ_WEIGHT * baseCtx;
+    const firstBase = entry.triggerType === 'cold' ? baseCtx : firstWeight * baseCtx;
     let baseline = 0;
     if (firstActual !== null && seedContext !== null) {
       const repeatSteps = Math.max(0, n - 1);
-      const coldMissSteps = Math.min(repeatSteps, midCacheMissCount);
       const avoidedPrefix = Math.max(0, baseCtx - seedContext);
-      const prefixBase = (repeatSteps - coldMissSteps) * CACHE_READ_WEIGHT * avoidedPrefix + coldMissSteps * avoidedPrefix;
+      const effectivePrefixWeight = prefixWeightSum !== null
+        ? prefixWeightSum
+        : (repeatSteps - Math.min(repeatSteps, midCacheMissCount)) * firstWeight + Math.min(repeatSteps, midCacheMissCount);
+      const prefixBase = effectivePrefixWeight * avoidedPrefix;
       baseline = firstBase + (actualSteps - firstActual) + prefixBase;
     } else {
       baseline = entry.triggerType === 'cold'
-        ? baseCtx + Math.max(0, n - 1) * CACHE_READ_WEIGHT * baseCtx
-        : n * CACHE_READ_WEIGHT * baseCtx;
+        ? baseCtx + Math.max(0, n - 1) * firstWeight * baseCtx
+        : n * firstWeight * baseCtx;
     }
 
     if (baseline <= 0) continue;

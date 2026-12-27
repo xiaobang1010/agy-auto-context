@@ -1,64 +1,90 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 364" width="860" height="364" fill="none">
-  <rect width="860" height="364" rx="16" fill="#09090b"/>
-  <rect x="0.5" y="0.5" width="859" height="363" rx="15.5" stroke="#242429"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 420" width="920" height="420" fill="none">
+  <rect width="920" height="420" rx="16" fill="#09090b"/>
+  <rect x="0.5" y="0.5" width="919" height="419" rx="15.5" stroke="#242429"/>
 
-  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif">
-    <text x="32" y="42" fill="#f4f4f5" font-size="14" font-weight="600">Dynamic Context</text>
-    <rect x="336" y="26" width="92" height="22" rx="11" fill="#111114" stroke="#242429"/>
-    <circle cx="350" cy="37" r="3.5" fill="#22c55e"/>
-    <text x="360" y="41" fill="#a1a1aa" font-size="11">Hot cache</text>
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif">
+    <text x="28" y="38" fill="#f4f4f5" font-size="14" font-weight="600">Dynamic Context</text>
+    <rect x="348" y="22" width="92" height="22" rx="11" fill="#111114" stroke="#242429"/>
+    <circle cx="362" cy="33" r="3.5" fill="#22c55e"/>
+    <text x="372" y="37" fill="#a1a1aa" font-size="11">Hot cache</text>
 
-    <rect x="28" y="58" width="400" height="148" rx="14" fill="#111114" stroke="#242429"/>
-    <g transform="translate(96, 132)">
-      <circle cx="0" cy="0" r="44" stroke="#242429" stroke-width="8.5"/>
-      <circle cx="0" cy="0" r="44" stroke="#3b82f6" stroke-width="8.5" stroke-linecap="round" stroke-dasharray="276.46" stroke-dashoffset="55.3" transform="rotate(-90)"/>
-      <text x="0" y="2" text-anchor="middle" fill="#f4f4f5" font-size="22" font-weight="700">80%</text>
-      <text x="0" y="19" text-anchor="middle" fill="#8e8e98" font-size="10.5">241K / 300K</text>
+    <rect x="24" y="54" width="416" height="136" rx="14" fill="#111114" stroke="#242429"/>
+    <g transform="translate(94, 122)">
+      <circle cx="0" cy="0" r="42" stroke="#242429" stroke-width="8.5"/>
+      <circle cx="0" cy="0" r="42" stroke="#3b82f6" stroke-width="8.5" stroke-linecap="round" stroke-dasharray="263.89" stroke-dashoffset="100.28" transform="rotate(-90)"/>
+      <text x="0" y="2" text-anchor="middle" fill="#f4f4f5" font-size="21" font-weight="700">62%</text>
+      <text x="0" y="19" text-anchor="middle" fill="#8e8e98" font-size="10.5">186K / 300K</text>
     </g>
 
-    <text x="172" y="96" fill="#8e8e98" font-size="12">Cache hit rate</text>
-    <text x="406" y="96" text-anchor="end" fill="#f4f4f5" font-size="14" font-weight="600">96.3%</text>
+    <text x="166" y="88" fill="#8e8e98" font-size="12">Cache hit rate</text>
+    <text x="418" y="88" text-anchor="end" fill="#f4f4f5" font-size="14" font-weight="600">94.9%</text>
 
-    <text x="172" y="128" fill="#8e8e98" font-size="12">Idle time</text>
-    <text x="406" y="128" text-anchor="end" fill="#f4f4f5" font-size="12.5">1m / 45m</text>
+    <text x="166" y="116" fill="#8e8e98" font-size="12">Idle time</text>
+    <text x="418" y="116" text-anchor="end" fill="#f4f4f5" font-size="12.5">2m / 45m</text>
 
-    <line x1="172" y1="146" x2="406" y2="146" stroke="#242429"/>
-    <text x="172" y="172" fill="#8e8e98" font-size="12">Total saved</text>
-    <text x="406" y="172" text-anchor="end" fill="#22c55e" font-size="13" font-weight="600">412.6K (46.8%)</text>
+    <line x1="166" y1="133" x2="418" y2="133" stroke="#242429"/>
+    <text x="166" y="160" fill="#8e8e98" font-size="12">Session saved</text>
+    <text x="418" y="160" text-anchor="end" fill="#22c55e" font-size="13.5" font-weight="600">6.72M (53.3%)</text>
 
-    <rect x="28" y="220" width="400" height="116" rx="14" fill="#111114" stroke="#242429"/>
-    <text x="48" y="250" fill="#f4f4f5" font-size="12.5" font-weight="500">Auto continue</text>
-    <text x="48" y="266" fill="#8e8e98" font-size="10.5">Start a fresh session on context or idle limits</text>
-    <rect x="372" y="242" width="36" height="20" rx="10" fill="#3b82f6"/>
-    <circle cx="398" cy="252" r="8" fill="#ffffff"/>
+    <rect x="24" y="202" width="416" height="52" rx="12" fill="#111114" stroke="#242429"/>
+    <text x="42" y="224" fill="#f4f4f5" font-size="12.5" font-weight="500">Stitched history</text>
+    <text x="42" y="241" fill="#8e8e98" font-size="10.5">7 segments · includes archived history</text>
+    <rect x="358" y="214" width="64" height="28" rx="7" fill="#09090b" stroke="#242429"/>
+    <text x="390" y="232" text-anchor="middle" fill="#f4f4f5" font-size="11.5" font-weight="500">View →</text>
 
-    <line x1="28" y1="282" x2="428" y2="282" stroke="#242429"/>
-    <text x="48" y="314" fill="#8e8e98" font-size="11.5">Limit</text>
-    <rect x="86" y="299" width="52" height="22" rx="6" fill="#09090b" stroke="#242429"/>
-    <text x="112" y="314" text-anchor="middle" fill="#f4f4f5" font-size="11.5">300K</text>
+    <rect x="24" y="266" width="416" height="130" rx="14" fill="#111114" stroke="#242429"/>
+    <text x="42" y="290" fill="#f4f4f5" font-size="12" font-weight="500">Enable Dynamic Context</text>
+    <text x="42" y="303" fill="#8e8e98" font-size="10">Optimize on context limit or cold-cache idle</text>
+    <rect x="386" y="278" width="36" height="20" rx="10" fill="#3b82f6"/>
+    <circle cx="412" cy="288" r="8" fill="#ffffff"/>
 
-    <text x="166" y="314" fill="#8e8e98" font-size="11.5">Idle</text>
-    <rect x="196" y="299" width="56" height="22" rx="6" fill="#09090b" stroke="#242429"/>
-    <text x="224" y="314" text-anchor="middle" fill="#f4f4f5" font-size="11.5">45 min</text>
+    <line x1="24" y1="312" x2="440" y2="312" stroke="#242429"/>
+    <text x="42" y="334" fill="#f4f4f5" font-size="12" font-weight="500">In-place /compact (Desktop)</text>
+    <text x="42" y="347" fill="#8e8e98" font-size="10">Run native /compact at turn end on hot limit</text>
+    <rect x="386" y="322" width="36" height="20" rx="10" fill="#3b82f6"/>
+    <circle cx="412" cy="332" r="8" fill="#ffffff"/>
 
-    <text x="278" y="314" fill="#8e8e98" font-size="11.5">Min</text>
-    <rect x="308" y="299" width="52" height="22" rx="6" fill="#09090b" stroke="#242429"/>
-    <text x="334" y="314" text-anchor="middle" fill="#f4f4f5" font-size="11.5">100K</text>
+    <line x1="24" y1="356" x2="440" y2="356" stroke="#242429"/>
+    <text x="42" y="380" fill="#8e8e98" font-size="11">Limit</text>
+    <rect x="74" y="366" width="46" height="20" rx="5" fill="#09090b" stroke="#242429"/>
+    <text x="97" y="380" text-anchor="middle" fill="#f4f4f5" font-size="11">300K</text>
 
-    <line x1="452" y1="28" x2="452" y2="336" stroke="#1e1e23"/>
+    <text x="132" y="380" fill="#8e8e98" font-size="11">Idle</text>
+    <rect x="157" y="366" width="44" height="20" rx="5" fill="#09090b" stroke="#242429"/>
+    <text x="179" y="380" text-anchor="middle" fill="#f4f4f5" font-size="11">45m</text>
 
-    <text x="478" y="42" fill="#8e8e98" font-size="12" font-weight="500">Inline Handoff Notice (0 tokens spent in old window)</text>
+    <text x="213" y="380" fill="#8e8e98" font-size="11">Min</text>
+    <rect x="239" y="366" width="46" height="20" rx="5" fill="#09090b" stroke="#242429"/>
+    <text x="262" y="380" text-anchor="middle" fill="#f4f4f5" font-size="11">100K</text>
 
-    <rect x="478" y="58" width="354" height="94" rx="12" fill="#111114" stroke="#242429"/>
-    <text x="498" y="88" fill="#8e8e98" font-size="11.5">Dynamic Context · Context reached 312K, continued in a new conversation</text>
-    <text x="498" y="124" fill="#60a5fa" font-size="16" font-weight="700" text-decoration="underline">Auth Refactor (cont.) →</text>
+    <text x="297" y="380" fill="#8e8e98" font-size="11">Old</text>
+    <rect x="322" y="366" width="100" height="20" rx="5" fill="#09090b" stroke="#242429"/>
+    <text x="372" y="380" text-anchor="middle" fill="#f4f4f5" font-size="11">Auto archive</text>
 
-    <rect x="478" y="168" width="354" height="94" rx="12" fill="#111114" stroke="#242429"/>
-    <text x="498" y="198" fill="#8e8e98" font-size="11.5">Dynamic Context · Idle for 52 min, continued in a new conversation</text>
-    <text x="498" y="234" fill="#60a5fa" font-size="16" font-weight="700" text-decoration="underline">Build Pipeline Fix (cont.) →</text>
+    <line x1="462" y1="24" x2="462" y2="396" stroke="#1e1e23"/>
 
-    <rect x="478" y="278" width="354" height="58" rx="12" fill="#111114" stroke="#242429"/>
-    <text x="498" y="303" fill="#f4f4f5" font-size="12" font-weight="500">Zero-token local summary · Same project &amp; model</text>
-    <text x="498" y="322" fill="#8e8e98" font-size="11">Keep chatting in the old window anytime without duplicate handoffs</text>
+    <text x="484" y="38" fill="#8e8e98" font-size="12" font-weight="500">In-Chat Alert Cards · Zero Old-Window Spend</text>
+
+    <rect x="484" y="54" width="412" height="90" rx="10" fill="#111114" stroke="#242429"/>
+    <rect x="484" y="54" width="3.5" height="90" rx="1.75" fill="#22c55e"/>
+    <text x="502" y="79" fill="#f4f4f5" font-size="12" font-weight="600">Dynamic Context · In-place compaction completed</text>
+    <text x="502" y="100" fill="#a1a1aa" font-size="11">Context reached 333K · Auto native /compact at turn end</text>
+    <text x="502" y="122" fill="#71717a" font-size="10.5">Same window · Live tasks preserved · Zero clipboard touch</text>
+
+    <rect x="484" y="156" width="412" height="88" rx="10" fill="#111114" stroke="#242429"/>
+    <rect x="484" y="156" width="3.5" height="88" rx="1.75" fill="#22c55e"/>
+    <text x="502" y="181" fill="#f4f4f5" font-size="12" font-weight="600">Dynamic Context · Continued in a new conversation</text>
+    <text x="502" y="201" fill="#a1a1aa" font-size="11">Idle for 49 min · Native @conversation handoff (0 extra calls)</text>
+    <text x="502" y="226" fill="#60a5fa" font-size="14" font-weight="700" text-decoration="underline">API Gateway Refactor (cont.) →</text>
+
+    <rect x="484" y="256" width="412" height="82" rx="10" fill="#111114" stroke="#242429"/>
+    <rect x="484" y="256" width="3.5" height="82" rx="1.75" fill="#3b82f6"/>
+    <text x="502" y="280" fill="#f4f4f5" font-size="12" font-weight="600">Dynamic Context · Continued from earlier session</text>
+    <text x="502" y="300" fill="#a1a1aa" font-size="11">Previous session auto-archived to keep sidebar clean</text>
+    <text x="502" y="321" fill="#60a5fa" font-size="11.5" font-weight="500">Part 1 · Part 2 · ... · Full stitched history →</text>
+
+    <rect x="484" y="350" width="412" height="46" rx="10" fill="#0d1912" stroke="#1e3a2a"/>
+    <text x="502" y="369" fill="#86efac" font-size="10.5" font-weight="500">7-day before/after · 2,375 steps · 90.5% → 95.5% cache hit</text>
+    <text x="502" y="386" fill="#f4f4f5" font-size="11.5" font-weight="600">~1.75× weekly quota stretch (300M → 520M+ workload)</text>
   </g>
 </svg>
