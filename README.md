@@ -7,24 +7,23 @@
 
 English | [简体中文](./README.zh-CN.md)
 
-Stop burning hundreds of thousands of uncached tokens when returning to an idle conversation or dragging a 300K+ session forever. **Dynamic Context** is a zero-dependency plugin for Antigravity App that keeps context lean across both hot and cold cache states—running native in-place `/compact` at turn end when hot context hits the limit, handing off cold-cache sessions via native `@conversation` references, and tracking real cache hit rate and net token savings in the toolbar panel.
+Stop watching your 5-hour and weekly Antigravity quota evaporate from cold-cache spikes and 300K+ bloated threads. **Dynamic Context** is a zero-dependency plugin for Antigravity App that keeps context lean across both hot and cold cache states—running native in-place `/compact` at turn end on hot limits, handing off cold-cache sessions via native `@conversation` references, and tracking real transcript-verified cache hit rates in the toolbar panel.
 
 ![Dynamic Context Preview](./assets/preview-en.svg)
 
-## Real-World Results
+## Real 7-Day Before / After
 
-Audited across **17 real triggers** (6 in-place `/compact` + 11 handoffs) and **907 planner steps** of daily development:
+Measured directly from raw local `transcript.jsonl` logs across **7 days / 41 sessions / 2,375 steps** (Gemini 4 Neon & Helium):
 
-- **95.5%** weighted cache hit rate (`145.5M / 152.3M` input tokens)
-- **25.0M** equivalent uncached input tokens saved (**53.7%**, `21.6M` actual vs `46.6M` baseline)
+| Metric | Before (839 steps) | After (1,536 steps) | Change |
+| :--- | :---: | :---: | :--- |
+| **Real cache hit rate** | `90.5%` | **`95.0%`** (`95.5%` on managed chains) | Miss rate cut nearly in half |
+| **Uncached input / step** | `21.5K` | **`7.8K`** | **`-63.7%`** |
+| **100K+ cold-cache spikes** | `51` (`13.25M` uncached) | **`12`** (`1.87M` uncached) | **`-87%`** per step |
+| **Avg / peak context** | `224.9K` (`512K` peak) | **`154.6K`** (`338K` cap) | No runaway 500K bloat |
+| **Same 5h / weekly quota capacity** | `839` steps | **`~1,470` steps** | **`~1.75×` quota stretch** |
 
-<details>
-<summary>How token savings are measured</summary>
-
-- **Cost unit**: `1.0×` uncached input + `0.1×` cached read (aligned with Gemini 2.5 / 3 and Claude's 90% prompt-cache read discount; output tokens excluded).
-- **Net formula**: For each post-compaction or continuation segment, actual cost includes all follow-up steps plus the full `/compact` checkpoint cost. Baseline compares against continuing those same steps on top of the pre-trigger context size (`oldContextTokens`), anchored per segment and truncated at any subsequent checkpoint.
-
-</details>
+In plain terms: a weekly quota that previously ran dry after ~`300M` tokens of heavy development now stretches to **`520M+` worth of continuous work** (on `Gemini Helium (High)` alone, same-model before/after reached **`2.1×`**).
 
 ## When It Triggers
 
@@ -40,7 +39,7 @@ All thresholds and toggles are configurable in the panel or via chat.
 
 - **Hot-cache in-place `/compact` (toggleable)**: On Windows, a local UI Automation helper triggers native `/compact` right after a turn finishes above the hot limit—keeping the same window, live background tasks, and zero clipboard touch (yields automatically if you are typing).
 - **Cold-cache `@conversation` handoff & clean sidebar**: Intercepts expired-cache turns with `0` old-window tokens and `0` extra summarizer calls, archives or cleans up old shells after backing up raw transcripts and artifacts, and lets you browse/search the full stitched history chain in the side panel.
-- **Honest savings & account/model isolation**: Tracks cache timers per `(account, model)`, shows live context usage, cache hit rate, idle time, and net saved (or extra) tokens calculated from real transcripts.
+- **Real cache hit rate & account/model isolation**: Computed straight from raw `cache_read_tokens / (input_tokens + cache_read_tokens)` with instant cache-reset detection, per-`(account, model)` idle timers, and model-aware savings tracking.
 - **30 languages, zero dependencies, fail-open**: Pure Node.js ESM (`>= 20`), no `node_modules`, 100% local, skips subagents/mid-turn steps/slash commands, and fails open on errors.
 
 ## Platform Support

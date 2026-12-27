@@ -34,6 +34,7 @@ import {
   markInternalHelper,
   markPendingCompactNotice,
   recordHandoffState,
+  resolveCacheReadWeight,
   saveDetectedLocale,
   unmarkInternalHelper,
 } from './ledger.mjs';
@@ -333,7 +334,7 @@ export async function executeCompactedHandoff({
         summaryMode = `llm:${compacted.model}`;
         const uIn = Number(compacted.usage?.inputTokens) || 0;
         const uCache = Number(compacted.usage?.cacheReadTokens) || 0;
-        compactionCostTokens = Math.round(uIn + 0.1 * uCache);
+        compactionCostTokens = Math.round(uIn + resolveCacheReadWeight(compacted.model) * uCache);
         handoffMarkdown = formatCompactedHandoffMarkdown({
           conversationId: oldConversationId,
           chainId,
@@ -1159,7 +1160,7 @@ export function createSidecarServer({
             const cpMetrics = analyzeEntries(parseTranscriptEntries(cpTxPath));
             const cp = cpMetrics.checkpoints.find((c) => Number(c.stepIndex) === cpStepIndex);
             if (cp) {
-              cpCost = Math.round((Number(cp.inputTokens) || 0) + 0.1 * (Number(cp.cacheReadTokens) || 0));
+              cpCost = Math.round((Number(cp.inputTokens) || 0) + resolveCacheReadWeight(cpMetrics.lastModel) * (Number(cp.cacheReadTokens) || 0));
             }
           }
           const state = loadState(pluginDataDir);
