@@ -5,7 +5,7 @@
   "private": true,
   "description": "Dynamic Context plugin for Antigravity",
   "scripts": {
-    "test": "node --test test/*.test.mjs",
+    "test": "node --test",
     "install:local": "node ./scripts/install-local.mjs"
   },
   "engines": {
