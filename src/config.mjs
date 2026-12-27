@@ -9,7 +9,7 @@ export const CONFIG_LIMITS = Object.freeze({
 });
 
 export const COMPACTION_MODELS = Object.freeze(['same', 'flash', 'pro', 'flash_lite', 'local']);
-export const OLD_SESSION_ACTIONS = Object.freeze(['delete', 'archive', 'keep']);
+export const OLD_SESSION_ACTIONS = Object.freeze(['archive', 'keep', 'delete']);
 
 export const DEFAULT_CONFIG = Object.freeze({
   enabled: true,
@@ -19,7 +19,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   coldMinContextK: 100,
   language: 'auto',
   compactionModel: 'same',
-  oldSessionAction: 'delete',
+  oldSessionAction: 'archive',
 });
 
 function parseFiniteNumber(val) {

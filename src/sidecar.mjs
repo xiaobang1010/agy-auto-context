@@ -2,7 +2,13 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, unlinkSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
-import { appendSegmentToChain, backupConversationAssets, readPriorHandoffSummary } from './chain.mjs';
+import {
+  appendSegmentToChain,
+  backupConversationAssets,
+  extractTimelineItems,
+  readChainSegments,
+  readPriorHandoffSummary,
+} from './chain.mjs';
 import { compactConversationWithModel } from './compactor.mjs';
 import { loadConfig, saveConfig } from './config.mjs';
 import { createDesktopCompactDriver } from './desktop_compact.mjs';
@@ -526,8 +532,18 @@ export function createSidecarServer({
         }
       }
 
-      const chainId = convId ? (state.chains[convId]?.chainId || '') : '';
+      const chainId = convId ? (state.chains[convId]?.chainId || state.handoffTargets[convId]?.chainId || '') : '';
       const chainPath = chainId ? resolveChainMarkdownPath(pluginDataDir, chainId) : '';
+      let chainSummary = { chainId: '', segmentCount: 0, hasHistory: false };
+      if (chainId) {
+        const priorSegs = readChainSegments(pluginDataDir, chainId)
+          .filter((s) => s?.conversationId && s.conversationId !== convId);
+        chainSummary = {
+          chainId,
+          segmentCount: priorSegs.length + (convId ? 1 : 0),
+          hasHistory: priorSegs.length > 0,
+        };
+      }
       const savings = convId
         ? computeSavingsSummary({ pluginDataDir, conversationId: convId, env, readMetricsFn })
         : { hasData: false, countedHandoffs: 0, savedTokens: 0, savedPct: 0, totalActual: 0, totalBaseline: 0 };
@@ -539,9 +555,85 @@ export function createSidecarServer({
         current,
         savings,
         chainPath: chainPath && existsSync(chainPath) ? chainPath : '',
+        chainSummary,
         nativeCompactSupported: Boolean(desktopCompact?.isSupported?.()),
         inPlaceCompacting,
       });
+      return;
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/chain') {
+      if (!safeTokenEqual(uiToken, extractUiToken(req, url))) {
+        sendJson(res, 401, { error: 'unauthorized' });
+        return;
+      }
+      const convId = url.searchParams.get('conversationId') || '';
+      if (!convId || !isValidConversationId(convId)) {
+        sendJson(res, 400, { error: 'invalid conversationId' });
+        return;
+      }
+      const state = loadState(pluginDataDir);
+      const chainId = state.chains[convId]?.chainId || state.handoffTargets[convId]?.chainId || '';
+      if (!chainId) {
+        sendJson(res, 200, { ok: true, chainId: '', segments: [] });
+        return;
+      }
+
+      const formatItems = (rawItems) => (Array.isArray(rawItems) ? rawItems : [])
+        .filter((it) => {
+          if (!it) return false;
+          if (it.role === 'user') return Boolean((it.text && it.text.trim()) || Number(it.mediaCount) > 0);
+          if (it.role === 'assistant') return Boolean(it.text && it.text.trim());
+          if (it.role === 'checkpoint') return Boolean(it.text && it.text.trim());
+          return false;
+        })
+        .map((it) => ({
+          role: it.role,
+          timestamp: typeof it.timestamp === 'string' ? it.timestamp : '',
+          text: typeof it.text === 'string' && it.text.length > 4000 ? `${it.text.slice(0, 4000).trimEnd()}\n...` : (it.text || ''),
+          tools: Array.isArray(it.tools) ? it.tools.slice(0, 6) : [],
+          mediaCount: Number(it.mediaCount) || 0,
+        }));
+
+      const priorSegments = readChainSegments(pluginDataDir, chainId)
+        .filter((s) => s?.conversationId && s.conversationId !== convId)
+        .map((s, idx) => {
+          const cleanupAction = state.cleanedUp?.[s.conversationId]?.action || '';
+          const status = cleanupAction === 'delete'
+            ? 'deleted'
+            : (cleanupAction === 'archive' ? 'archived' : 'kept');
+          return {
+            index: idx + 1,
+            conversationId: s.conversationId,
+            title: s.title || '',
+            triggerType: s.triggerType || 'cold',
+            contextTokens: Number(s.contextTokens) || 0,
+            recordedAt: s.recordedAt || '',
+            isCurrent: false,
+            status,
+            items: formatItems(s.items),
+          };
+        });
+
+      const segments = [...priorSegments];
+      const curTxPath = resolveSafeTranscriptPath({ conversationId: convId, env });
+      if (curTxPath) {
+        const curEntries = parseTranscriptEntries(curTxPath);
+        const curMetrics = analyzeEntries(curEntries);
+        segments.push({
+          index: segments.length + 1,
+          conversationId: convId,
+          title: '',
+          triggerType: 'current',
+          contextTokens: curMetrics.contextTokens,
+          recordedAt: '',
+          isCurrent: true,
+          status: 'current',
+          items: formatItems(extractTimelineItems(curEntries)),
+        });
+      }
+
+      sendJson(res, 200, { ok: true, chainId, segments });
       return;
     }
 

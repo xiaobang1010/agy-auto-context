@@ -50,6 +50,7 @@ test('sidecar: enforces dual-token auth, SafeContentFrame HTML, locale sync, and
   writeSampleTranscript(appData, convId, { contextInput: 12000, cacheRead: 180000, tsIso });
 
   const createCalls = [];
+  const archiveCalls = [];
   const deleteCalls = [];
   const mockLsClient = {
     async getConversation(id) {
@@ -68,6 +69,10 @@ test('sidecar: enforces dual-token auth, SafeContentFrame HTML, locale sync, and
         return { id: '99999999-9999-9999-9999-999999999999' };
       }
       return { id: '22222222-2222-2222-2222-222222222222' };
+    },
+    async archiveConversation(id) {
+      archiveCalls.push(id);
+      return {};
     },
     async deleteConversation(id) {
       deleteCalls.push(id);
@@ -195,10 +200,49 @@ test('sidecar: enforces dual-token auth, SafeContentFrame HTML, locale sync, and
     assert.equal(newStateRes.status, 200);
     const newStateJson = await newStateRes.json();
     assert.equal(newStateJson.chainPath, handoffData.chainPath);
+    assert.equal(newStateJson.chainSummary.hasHistory, true);
+    assert.equal(newStateJson.chainSummary.segmentCount, 2);
     await new Promise((r) => setTimeout(r, 60));
-    assert.deepEqual(deleteCalls, ['99999999-9999-9999-9999-999999999999', convId]);
+    assert.deepEqual(archiveCalls, [convId]);
+    assert.deepEqual(deleteCalls, ['99999999-9999-9999-9999-999999999999']);
     assert.equal(existsSync(handoffData.chainPath), true);
     assert.equal(loadState(pluginData).pendingCleanup['22222222-2222-2222-2222-222222222222'], undefined);
+
+    assert.equal((await fetch(`${base}/api/chain?conversationId=22222222-2222-2222-2222-222222222222`)).status, 401);
+    const chainRes = await fetch(`${base}/api/chain?conversationId=22222222-2222-2222-2222-222222222222`, {
+      headers: { 'X-Sidecar-Token': uiToken },
+    });
+    assert.equal(chainRes.status, 200);
+    const chainJson = await chainRes.json();
+    assert.equal(chainJson.ok, true);
+    assert.equal(chainJson.segments.length, 1);
+    assert.equal(chainJson.segments[0].conversationId, convId);
+    assert.equal(chainJson.segments[0].status, 'archived');
+
+    const navFirst = await runPreInvocationHook({
+      stdinPayload: {
+        conversationId: '22222222-2222-2222-2222-222222222222',
+        rootConversationId: '22222222-2222-2222-2222-222222222222',
+        invocationNum: 0,
+        lastUserInput: `@[conversation:"DarwinADE 桌面壳"]\nConversation ID: ${convId}, Title: DarwinADE 桌面壳`,
+      },
+      env,
+    });
+    assert.equal(navFirst.terminationBehavior, undefined);
+    assert.equal(navFirst.injectSteps?.length, 1);
+    assert.equal(navFirst.injectSteps[0].systemMessage.systemMessage, '');
+    assert.ok(navFirst.injectSteps[0].systemMessage.metadata.user_markdown.includes(`conversation://${convId}`));
+
+    const navRepeat = await runPreInvocationHook({
+      stdinPayload: {
+        conversationId: '22222222-2222-2222-2222-222222222222',
+        rootConversationId: '22222222-2222-2222-2222-222222222222',
+        invocationNum: 0,
+        lastUserInput: 'Second prompt',
+      },
+      env,
+    });
+    assert.deepEqual(navRepeat, {});
   } finally {
     await handle.close();
     assert.equal(existsSync(bridgeInfoPath(pluginData)), false);
