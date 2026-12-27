@@ -50,6 +50,7 @@ const BASE_EN = Object.freeze({
   noticeLine1: '**{product} · Continued in a new conversation** ({reason})',
   noticeInPlace: '**{product} · Running in-place compaction** ({reason})\nRunning native `/compact` in this window and will resend your message automatically.',
   noticeInPlaceTurnEnd: '**{product} · Running in-place compaction** ({reason})\nRunning native `/compact` in this window — please wait a moment before sending your next message.',
+  noticeInPlaceCompleted: '**{product} · In-place compaction completed** ({reason})\nAutomatically ran native `/compact` after the previous turn; continuing with a compact context.',
   fallbackNotice: '**{product} · Automatic continuation unavailable** ({reason})\nAutomatic continuation is unavailable here; consider starting a new conversation.',
   noActiveSession: 'No active conversation',
   invalidRange: 'Min trigger cannot exceed context limit',
@@ -125,6 +126,7 @@ const RAW_MESSAGES = {
     noticeLine1: '**{product} · 已自动续接至新会话**（{reason}）',
     noticeInPlace: '**{product} · 正在执行原地压缩**（{reason}）\n正在当前窗口自动执行原生 `/compact`，压缩完成后将自动续发你的消息。',
     noticeInPlaceTurnEnd: '**{product} · 正在执行原地压缩**（{reason}）\n正在自动执行原生 `/compact`，请稍候片刻再输入。',
+    noticeInPlaceCompleted: '**{product} · 已完成原地压缩**（{reason}）\n已于上一轮结束后自动执行原生 `/compact`，当前在精简上下文中继续。',
     fallbackNotice: '**{product} · 暂不支持自动续接**（{reason}）\n当前环境暂无法自动续接，建议手动新建会话继续。',
     noActiveSession: '暂无活跃会话',
     invalidRange: '最小触发不能高于上下文上限',
@@ -197,6 +199,7 @@ const RAW_MESSAGES = {
     noticeLine1: '**{product} · 已自動續接至新對話**（{reason}）',
     noticeInPlace: '**{product} · 正在執行原地壓縮**（{reason}）\n正在目前視窗自動執行原生 `/compact`，壓縮完成後將自動續發你的訊息。',
     noticeInPlaceTurnEnd: '**{product} · 正在執行原地壓縮**（{reason}）\n正在自動執行原生 `/compact`，請稍候片刻再輸入。',
+    noticeInPlaceCompleted: '**{product} · 已完成原地壓縮**（{reason}）\n已於上一輪結束後自動執行原生 `/compact`，目前在精簡上下文中繼續。',
     fallbackNotice: '**{product} · 暫不支援自動續接**（{reason}）\n目前環境暫無法自動續接，建議手動開啟新對話繼續。',
     noActiveSession: '尚無進行中的對話',
     invalidRange: '最小觸發不可高於上下文上限',
@@ -1253,6 +1256,13 @@ export function formatInPlaceTurnEndNoticeMarkdown({ locale, triggerType, contex
   const reason = formatReason({ locale, triggerType, contextTokens, idleMinutes });
   const text = formatTemplate(msg.noticeInPlaceTurnEnd, { product: msg.productName, reason });
   return formatAlertBlock('NOTE', [text], { leadingDivider: true });
+}
+
+export function formatInPlaceCompletedNoticeMarkdown({ locale, triggerType, contextTokens, idleMinutes }) {
+  const msg = getMessages(locale);
+  const reason = formatReason({ locale, triggerType, contextTokens, idleMinutes });
+  const text = formatTemplate(msg.noticeInPlaceCompleted, { product: msg.productName, reason });
+  return formatAlertBlock('NOTE', [text]);
 }
 
 export function formatHistoryNavMarkdown({ locale, segments = [], oldSessionAction = 'archive' }) {

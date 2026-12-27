@@ -1202,3 +1202,163 @@ test('sidecar: /api/state reports cumulative savings across multi-hop cold hando
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('in-place compact completion queues makeup card for stop and pending_turn_end, avoids duplicating post_invocation, and prepends on cold handoff', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'dynctx-makeup-card-'));
+  const appData = join(root, 'appdata');
+  const pluginData = join(root, 'pdata');
+  const convId = 'bbbbbbbb-1111-2222-3333-444444444444';
+  const nowMs = Date.now();
+  const env = {
+    ANTIGRAVITY_APP_DATA_DIR: appData,
+    PLUGIN_DATA: pluginData,
+    LANG: 'zh_CN.UTF-8',
+  };
+  saveConfig(pluginData, {
+    enabled: true,
+    nativeCompact: true,
+    language: 'zh-CN',
+    hotMaxContextK: 300,
+    coldIdleMinutes: 45,
+    coldMinContextK: 100,
+  });
+
+  const txPath = writeSampleTranscript(appData, convId, {
+    contextInput: 10000,
+    cacheRead: 327000,
+    tsIso: new Date(nowMs - 5000).toISOString(),
+  });
+
+  const handle = await startSidecar({
+    port: 0,
+    uiToken: 'ui-makeup-tok',
+    pluginDataDir: pluginData,
+    env,
+    registerSignals: false,
+    lsClient: {
+      async getConversation() {
+        return { id: convId, annotations: { title: 'Test Conv' }, state: { runState: 'RUN_STATE_IDLE' } };
+      },
+      async listConversations() {
+        return { conversations: [] };
+      },
+      async createConversation() {
+        return { id: 'cccccccc-1111-2222-3333-444444444444' };
+      },
+      async archiveConversation() {
+        return {};
+      },
+    },
+  });
+
+  try {
+    const completeUrl = `http://127.0.0.1:${handle.port}/_internal/in-place-compact-complete`;
+    const postComplete = async (origin, extra = {}) => fetch(completeUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Bridge-Token': handle.bridgeToken,
+      },
+      body: JSON.stringify({
+        conversationId: convId,
+        ok: true,
+        reason: 'compacted',
+        triggerType: 'hot',
+        origin,
+        oldContextTokens: 337000,
+        idleMinutes: 0,
+        title: 'Test Conv',
+        checkpointStepIndex: 2,
+        ...extra,
+      }),
+    });
+
+    assert.equal((await postComplete('post_invocation')).status, 200);
+    assert.equal(loadState(pluginData).pendingCompactNotice[convId], undefined);
+
+    assert.equal((await postComplete('pending_turn_end')).status, 200);
+    assert.equal(loadState(pluginData).pendingCompactNotice[convId]?.contextTokens, 337000);
+
+    const slashRes = await runPreInvocationHook({
+      stdinPayload: {
+        conversationId: convId,
+        transcriptPath: txPath,
+        invocationNum: 0,
+        lastUserInput: '/compact',
+      },
+      env,
+      nowMs,
+      nativeCompactSupported: true,
+    });
+    assert.deepEqual(slashRes, {});
+    assert.equal(loadState(pluginData).pendingCompactNotice[convId]?.contextTokens, 337000);
+
+    const midTurnRes = await runPreInvocationHook({
+      stdinPayload: {
+        conversationId: convId,
+        transcriptPath: txPath,
+        invocationNum: 1,
+        lastUserInput: '继续',
+      },
+      env,
+      nowMs,
+      nativeCompactSupported: true,
+    });
+    assert.deepEqual(midTurnRes, {});
+    assert.equal(loadState(pluginData).pendingCompactNotice[convId]?.contextTokens, 337000);
+
+    const nextTurnRes = await runPreInvocationHook({
+      stdinPayload: {
+        conversationId: convId,
+        transcriptPath: txPath,
+        invocationNum: 0,
+        lastUserInput: '继续下一步',
+      },
+      env,
+      nowMs,
+      nativeCompactSupported: true,
+    });
+    assert.equal(nextTurnRes.terminationBehavior, undefined);
+    assert.equal(nextTurnRes.injectSteps?.length, 1);
+    assert.equal(nextTurnRes.injectSteps[0].systemMessage.systemMessage, '');
+    assert.ok(nextTurnRes.injectSteps[0].systemMessage.metadata.user_markdown.includes('已完成原地压缩'));
+    assert.ok(nextTurnRes.injectSteps[0].systemMessage.metadata.user_markdown.includes('337K'));
+    assert.equal(loadState(pluginData).pendingCompactNotice[convId], undefined);
+
+    const repeatRes = await runPreInvocationHook({
+      stdinPayload: {
+        conversationId: convId,
+        transcriptPath: txPath,
+        invocationNum: 0,
+        lastUserInput: '再问一句',
+      },
+      env,
+      nowMs,
+      nativeCompactSupported: true,
+    });
+    assert.deepEqual(repeatRes, {});
+
+    assert.equal((await postComplete('stop')).status, 200);
+    assert.equal(loadState(pluginData).pendingCompactNotice[convId]?.contextTokens, 337000);
+
+    const coldRes = await runPreInvocationHook({
+      stdinPayload: {
+        conversationId: convId,
+        transcriptPath: txPath,
+        invocationNum: 0,
+        lastUserInput: '很久以后回来了',
+      },
+      env,
+      nowMs: nowMs + 60 * 60 * 1000,
+      nativeCompactSupported: true,
+    });
+    assert.equal(coldRes.terminationBehavior, 'terminate');
+    assert.equal(coldRes.injectSteps?.length, 2);
+    assert.ok(coldRes.injectSteps[0].systemMessage.metadata.user_markdown.includes('已完成原地压缩'));
+    assert.ok(coldRes.injectSteps[1].systemMessage.metadata.user_markdown.includes('已自动续接至新会话'));
+    assert.equal(loadState(pluginData).pendingCompactNotice[convId], undefined);
+  } finally {
+    await handle.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

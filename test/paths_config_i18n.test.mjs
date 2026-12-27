@@ -10,6 +10,7 @@ import {
   detectLocale,
   formatFallbackNoticeMarkdown,
   formatHistoryNavMarkdown,
+  formatInPlaceCompletedNoticeMarkdown,
   formatInPlaceNoticeMarkdown,
   formatInPlaceTurnEndNoticeMarkdown,
   formatNoticeMarkdown,
@@ -249,4 +250,24 @@ test('i18n: covers all 30 locales with zero emoji, clean product copy, and conve
   });
   assert.ok(jaNotice.startsWith('> [!TIP]  \n> '));
   assert.ok(jaNotice.includes('[**続 →**](conversation://11111111-2222-3333-4444-555555555555)'));
+
+  const completedZh = formatInPlaceCompletedNoticeMarkdown({
+    locale: 'zh-CN',
+    triggerType: 'hot',
+    contextTokens: 337000,
+    idleMinutes: 0,
+  });
+  assert.equal(
+    completedZh,
+    '> [!NOTE]  \n> **动态上下文 · 已完成原地压缩**（上下文已达 337K）  \n> 已于上一轮结束后自动执行原生 `/compact`，当前在精简上下文中继续。',
+  );
+  assert.equal(EMOJI_RE.test(completedZh), false);
+
+  const completedEn = formatInPlaceCompletedNoticeMarkdown({
+    locale: 'en',
+    triggerType: 'hot',
+    contextTokens: 337000,
+    idleMinutes: 0,
+  });
+  assert.ok(completedEn.startsWith('> [!NOTE]  \n> **Dynamic Context · In-place compaction completed** (Context reached 337K)'));
 });

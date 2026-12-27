@@ -580,6 +580,7 @@ function Notify-Complete {
       oldContextTokens = $Job.contextTokens
       idleMinutes = $Job.idleMinutes
       title = $Job.expectedTitle
+      origin = if ($Job.origin) { [string]$Job.origin } else { '' }
       checkpointStepIndex = $CheckpointStepIndex
       baselineCheckpointCount = $BaselineCheckpointCount
     } | ConvertTo-Json -Compress)
