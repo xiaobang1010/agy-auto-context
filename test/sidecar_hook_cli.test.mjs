@@ -1086,3 +1086,119 @@ test('in-place compact: skips active subagents, deduplicates compact_not_started
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('sidecar: /api/state reports cumulative savings across multi-hop cold handoffs even after old sessions are deleted', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'dynctx-chain-state-'));
+  const appData = join(root, 'appdata');
+  const pluginData = join(root, 'pdata');
+  const seg1 = 'aaaaaaaa-2222-3333-4444-000000000001';
+  const seg2 = 'aaaaaaaa-2222-3333-4444-000000000002';
+  const seg3 = 'aaaaaaaa-2222-3333-4444-000000000003';
+  const uiToken = 'ui-chain-savings-tok';
+  const nowMs = Date.now();
+
+  writeSampleTranscript(appData, seg1, {
+    contextInput: 20000,
+    cacheRead: 180000,
+    tsIso: new Date(nowMs - 120 * 60000).toISOString(),
+  });
+
+  const env = { ANTIGRAVITY_APP_DATA_DIR: appData, PLUGIN_DATA: pluginData };
+  saveConfig(pluginData, { oldSessionAction: 'delete', nativeCompact: true });
+
+  let seq = 0;
+  const createdIds = [seg2, seg3];
+  const mockLsClient = {
+    async getConversation(id) {
+      return { id, metadata: { projectId: 'proj-chain' }, annotations: { title: 'Long Task' } };
+    },
+    async createConversation() {
+      const id = createdIds[seq] || 'aaaaaaaa-2222-3333-4444-000000000099';
+      seq += 1;
+      return { id };
+    },
+    async deleteConversation(id) {
+      rmSync(join(appData, 'brain', id), { recursive: true, force: true });
+      return {};
+    },
+  };
+
+  const handle = await startSidecar({
+    port: 0,
+    uiToken,
+    pluginDataDir: pluginData,
+    lsClient: mockLsClient,
+    env,
+    registerSignals: false,
+  });
+
+  try {
+    const base = `http://127.0.0.1:${handle.port}`;
+
+    const h1 = await fetch(`${base}/_internal/handoff`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': handle.bridgeToken },
+      body: JSON.stringify({
+        oldConversationId: seg1,
+        triggerType: 'cold',
+        contextTokens: 200000,
+        idleMinutes: 60,
+        currentUserInput: 'Hop 1',
+      }),
+    });
+    assert.equal(h1.status, 200);
+
+    const seg2Logs = join(appData, 'brain', seg2, '.system_generated', 'logs');
+    mkdirSync(seg2Logs, { recursive: true });
+    writeFileSync(
+      join(seg2Logs, 'transcript.jsonl'),
+      `${[
+        JSON.stringify({ step_index: 1, type: 'PLANNER_RESPONSE', created_at: new Date(nowMs - 70 * 60000).toISOString(), input_tokens: 20000, cache_read_tokens: 0, output_tokens: 200 }),
+        JSON.stringify({ step_index: 2, type: 'PLANNER_RESPONSE', created_at: new Date(nowMs - 65 * 60000).toISOString(), input_tokens: 200000, cache_read_tokens: 20000, output_tokens: 200 }),
+      ].join('\n')}\n`,
+      'utf-8',
+    );
+
+    const h2 = await fetch(`${base}/_internal/handoff`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': handle.bridgeToken },
+      body: JSON.stringify({
+        oldConversationId: seg2,
+        triggerType: 'cold',
+        contextTokens: 220000,
+        idleMinutes: 60,
+        currentUserInput: 'Hop 2',
+      }),
+    });
+    assert.equal(h2.status, 200);
+
+    const seg3Logs = join(appData, 'brain', seg3, '.system_generated', 'logs');
+    mkdirSync(seg3Logs, { recursive: true });
+    writeFileSync(
+      join(seg3Logs, 'transcript.jsonl'),
+      `${JSON.stringify({ step_index: 1, type: 'PLANNER_RESPONSE', created_at: new Date(nowMs - 1000).toISOString(), input_tokens: 20000, cache_read_tokens: 0, output_tokens: 200 })}\n`,
+      'utf-8',
+    );
+
+    const st1 = await fetch(`${base}/api/state?conversationId=${seg3}`, {
+      headers: { 'X-Sidecar-Token': uiToken },
+    });
+    assert.equal(st1.status, 200);
+    await new Promise((r) => setTimeout(r, 60));
+
+    const st2 = await fetch(`${base}/api/state?conversationId=${seg3}`, {
+      headers: { 'X-Sidecar-Token': uiToken },
+    });
+    assert.equal(st2.status, 200);
+    const data = await st2.json();
+    assert.equal(existsSync(join(appData, 'brain', seg2)), false);
+    assert.equal(data.savings.hasData, true);
+    assert.equal(data.savings.countedHandoffs, 2);
+    const seg2Saved = (200000 - 20000) + 1 * 0.1 * (200000 - 20000);
+    const seg3Saved = 220000 - 20000;
+    assert.equal(data.savings.savedTokens, seg2Saved + seg3Saved);
+  } finally {
+    await handle.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

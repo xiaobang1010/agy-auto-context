@@ -1,5 +1,6 @@
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { readJsonSafe, resolveSafeTranscriptPath, writeJsonAtomic } from './paths.mjs';
+import { readJsonSafe, resolveChainAssetsDir, resolveSafeTranscriptPath, writeJsonAtomic } from './paths.mjs';
 import { analyzeTranscript } from './transcript.mjs';
 
 const MAX_LEDGER_ENTRIES = 500;
@@ -56,21 +57,144 @@ export function appendLedgerEntry(pluginDataDir, entry) {
   return ledger;
 }
 
+function getEntryStepBounds(entries, index, metrics) {
+  const entry = entries[index];
+  const minStep = entry?.mode === 'in_place' && Number.isFinite(Number(entry.afterStepIndex))
+    ? Number(entry.afterStepIndex)
+    : -Infinity;
+  let maxStep = Infinity;
+  for (let j = index + 1; j < entries.length; j += 1) {
+    const nextEntry = entries[j];
+    if (nextEntry?.mode === 'in_place' && nextEntry.newConversationId === entry.newConversationId && Number.isFinite(Number(nextEntry.afterStepIndex))) {
+      maxStep = Math.min(maxStep, Number(nextEntry.afterStepIndex));
+      break;
+    }
+  }
+  if (Array.isArray(metrics?.checkpoints)) {
+    for (const cp of metrics.checkpoints) {
+      const idx = Number(cp?.stepIndex);
+      if (Number.isFinite(idx) && idx > minStep && idx < maxStep) {
+        maxStep = idx;
+      }
+    }
+  }
+  return { minStep, maxStep };
+}
+
+function sliceEntrySteps(entries, index, metrics) {
+  const steps = metrics?.plannerSteps;
+  if (!Array.isArray(steps) || steps.length === 0) return [];
+  const { minStep, maxStep } = getEntryStepBounds(entries, index, metrics);
+  if (minStep === -Infinity && maxStep === Infinity) return steps;
+  return steps.filter((s) => {
+    const idx = Number(s?.stepIndex);
+    return Number.isFinite(idx) && idx > minStep && idx < maxStep;
+  });
+}
+
+function resolveEntryCompactionCost(entry, metrics) {
+  let compactionCost = Number(entry?.compactionCostTokens) > 0 ? Number(entry.compactionCostTokens) : 0;
+  if (compactionCost === 0 && entry?.mode === 'in_place' && Array.isArray(metrics?.checkpoints) && Number.isFinite(Number(entry.afterStepIndex))) {
+    const cp = metrics.checkpoints.find((c) => Number(c?.stepIndex) === Number(entry.afterStepIndex));
+    if (cp) {
+      compactionCost = (Number(cp.inputTokens) || 0) + CACHE_READ_WEIGHT * (Number(cp.cacheReadTokens) || 0);
+    }
+  }
+  return compactionCost;
+}
+
+function summarizeSteps(steps) {
+  let actualSteps = 0;
+  for (const s of steps) {
+    actualSteps += (Number(s.inputTokens) || 0) + CACHE_READ_WEIGHT * (Number(s.cacheReadTokens) || 0);
+  }
+  const first = steps[0];
+  const firstInput = Number(first?.inputTokens) || 0;
+  const firstCache = Number(first?.cacheReadTokens) || 0;
+  return {
+    stepCount: steps.length,
+    actualSteps,
+    firstActual: firstInput + CACHE_READ_WEIGHT * firstCache,
+    seedContext: firstInput + firstCache,
+  };
+}
+
+function resolveConversationLineage(conversationId, state, ledger) {
+  const lineage = new Map([[conversationId, Infinity]]);
+  const queue = [conversationId];
+  while (queue.length > 0) {
+    const cur = queue.shift();
+    const curCutoff = lineage.get(cur);
+    const parents = [];
+    const chainParent = state?.chains?.[cur]?.parentId;
+    if (typeof chainParent === 'string' && chainParent && chainParent !== cur) {
+      const targetTs = Number(state?.handoffTargets?.[cur]?.createdAt);
+      parents.push({
+        id: chainParent,
+        cutoff: Number.isFinite(targetTs) && targetTs > 0 ? targetTs : Infinity,
+      });
+    }
+    const targetParent = state?.handoffTargets?.[cur]?.fromConversationId;
+    if (typeof targetParent === 'string' && targetParent && targetParent !== cur) {
+      const targetTs = Number(state?.handoffTargets?.[cur]?.createdAt);
+      parents.push({
+        id: targetParent,
+        cutoff: Number.isFinite(targetTs) && targetTs > 0 ? targetTs : Infinity,
+      });
+    }
+    for (const entry of ledger.entries) {
+      if (entry?.newConversationId === cur && entry.oldConversationId && entry.oldConversationId !== cur) {
+        const entryTs = Number(entry.createdAt);
+        parents.push({
+          id: entry.oldConversationId,
+          cutoff: Number.isFinite(entryTs) && entryTs > 0 ? entryTs : Infinity,
+        });
+      }
+    }
+    for (const { id, cutoff } of parents) {
+      const nextCutoff = Math.min(curCutoff, cutoff);
+      const prev = lineage.get(id);
+      if (prev === undefined || nextCutoff > prev) {
+        lineage.set(id, nextCutoff);
+        queue.push(id);
+      }
+    }
+  }
+  return lineage;
+}
+
+function resolveBackupTranscriptPath(pluginDataDir, chainId, conversationId) {
+  if (!pluginDataDir || !chainId || !conversationId) return null;
+  const assetsDir = resolveChainAssetsDir(pluginDataDir, chainId, conversationId);
+  if (!assetsDir) return null;
+  const logsDir = join(assetsDir, 'logs');
+  for (const name of ['transcript.jsonl', 'transcript_full.jsonl']) {
+    const candidate = join(logsDir, name);
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
 export function freezeConversationLedgerMetrics(pluginDataDir, conversationId, metrics) {
   if (!conversationId || !metrics || !Array.isArray(metrics.plannerSteps) || metrics.plannerSteps.length === 0) {
     return false;
   }
   const ledger = loadLedger(pluginDataDir);
   let changed = false;
-  let actual = 0;
-  for (const s of metrics.plannerSteps) {
-    actual += (Number(s.inputTokens) || 0) + CACHE_READ_WEIGHT * (Number(s.cacheReadTokens) || 0);
-  }
-  const stepCount = metrics.plannerSteps.length;
-  for (const entry of ledger.entries) {
+  for (let i = 0; i < ledger.entries.length; i += 1) {
+    const entry = ledger.entries[i];
     if (entry?.newConversationId !== conversationId) continue;
-    entry.frozenActual = actual;
-    entry.frozenStepCount = stepCount;
+    const steps = sliceEntrySteps(ledger.entries, i, metrics);
+    if (steps.length === 0) continue;
+    const stats = summarizeSteps(steps);
+    entry.frozenActual = stats.actualSteps;
+    entry.frozenStepCount = stats.stepCount;
+    entry.frozenFirstActual = stats.firstActual;
+    entry.frozenSeedContext = stats.seedContext;
+    const compCost = resolveEntryCompactionCost(entry, metrics);
+    if (compCost > 0 && !(Number(entry.compactionCostTokens) > 0)) {
+      entry.compactionCostTokens = Math.round(compCost);
+    }
     changed = true;
   }
   if (changed) {
@@ -267,69 +391,82 @@ export function saveDetectedLocale(pluginDataDir, locale) {
 export function computeSavingsSummary({ pluginDataDir, conversationId = '', env = process.env, readMetricsFn = null } = {}) {
   const ledger = loadLedger(pluginDataDir);
   const filterConvId = typeof conversationId === 'string' ? conversationId.trim() : '';
+  const state = loadState(pluginDataDir);
+  const lineage = filterConvId ? resolveConversationLineage(filterConvId, state, ledger) : null;
+  const fallbackChainId = filterConvId
+    ? (state.chains?.[filterConvId]?.chainId || state.handoffTargets?.[filterConvId]?.chainId || '')
+    : '';
   let totalActual = 0;
   let totalBaseline = 0;
   let countedHandoffs = 0;
 
-  const reader = typeof readMetricsFn === 'function'
-    ? readMetricsFn
-    : (convId) => {
-      const p = resolveSafeTranscriptPath({ conversationId: convId, env });
-      return p ? analyzeTranscript(p) : null;
-    };
+  const metricsCache = new Map();
+  const getMetrics = (convId, entryChainId = '') => {
+    if (metricsCache.has(convId)) return metricsCache.get(convId);
+    let m = null;
+    if (typeof readMetricsFn === 'function') {
+      m = readMetricsFn(convId);
+    } else {
+      const livePath = resolveSafeTranscriptPath({ conversationId: convId, env });
+      const resolvedChainId = entryChainId
+        || state.chains?.[convId]?.chainId
+        || state.handoffTargets?.[convId]?.chainId
+        || fallbackChainId;
+      const txPath = livePath || resolveBackupTranscriptPath(pluginDataDir, resolvedChainId, convId);
+      m = txPath ? analyzeTranscript(txPath) : null;
+    }
+    metricsCache.set(convId, m);
+    return m;
+  };
 
   for (let i = 0; i < ledger.entries.length; i += 1) {
     const entry = ledger.entries[i];
     if (!entry?.newConversationId) continue;
-    if (filterConvId && entry.newConversationId !== filterConvId) continue;
+    if (lineage) {
+      if (!lineage.has(entry.newConversationId)) continue;
+      const cutoff = lineage.get(entry.newConversationId);
+      if (Number.isFinite(cutoff) && Number(entry.createdAt) > cutoff) continue;
+    }
     const baseCtx = Number(entry.oldContextTokens) || 0;
     if (baseCtx <= 0) continue;
 
-    const metrics = reader(entry.newConversationId);
-    let steps = metrics?.plannerSteps;
-    const minStep = entry.mode === 'in_place' && Number.isFinite(Number(entry.afterStepIndex))
-      ? Number(entry.afterStepIndex)
-      : -Infinity;
-    let maxStep = Infinity;
-    for (let j = i + 1; j < ledger.entries.length; j += 1) {
-      const nextEntry = ledger.entries[j];
-      if (nextEntry?.mode === 'in_place' && nextEntry.newConversationId === entry.newConversationId && Number.isFinite(Number(nextEntry.afterStepIndex))) {
-        maxStep = Number(nextEntry.afterStepIndex);
-        break;
-      }
-    }
-    if (Array.isArray(steps) && (minStep > -Infinity || maxStep < Infinity)) {
-      steps = steps.filter((s) => Number(s.stepIndex) > minStep && Number(s.stepIndex) < maxStep);
-    }
+    const metrics = getMetrics(entry.newConversationId, entry.chainId || '');
+    const steps = sliceEntrySteps(ledger.entries, i, metrics);
+    const compactionCost = resolveEntryCompactionCost(entry, metrics);
 
-    let compactionCost = Number(entry.compactionCostTokens) > 0 ? Number(entry.compactionCostTokens) : 0;
-    if (compactionCost === 0 && entry.mode === 'in_place' && Array.isArray(metrics?.checkpoints) && Number.isFinite(Number(entry.afterStepIndex))) {
-      const cp = metrics.checkpoints.find((c) => Number(c.stepIndex) === Number(entry.afterStepIndex));
-      if (cp) {
-        compactionCost = (Number(cp.inputTokens) || 0) + CACHE_READ_WEIGHT * (Number(cp.cacheReadTokens) || 0);
-      }
-    }
-
-    let actual = 0;
+    let actualSteps = 0;
     let n = 0;
+    let firstActual = null;
+    let seedContext = null;
 
-    if (Array.isArray(steps) && steps.length > 0) {
-      for (const s of steps) {
-        actual += (Number(s.inputTokens) || 0) + CACHE_READ_WEIGHT * (Number(s.cacheReadTokens) || 0);
-      }
-      n = steps.length;
+    if (steps.length > 0) {
+      const stats = summarizeSteps(steps);
+      actualSteps = stats.actualSteps;
+      n = stats.stepCount;
+      firstActual = stats.firstActual;
+      seedContext = stats.seedContext;
     } else if (Number(entry.frozenStepCount) > 0 && Number.isFinite(Number(entry.frozenActual))) {
-      actual = Number(entry.frozenActual);
+      actualSteps = Number(entry.frozenActual);
       n = Number(entry.frozenStepCount);
+      if (Number.isFinite(Number(entry.frozenFirstActual)) && Number.isFinite(Number(entry.frozenSeedContext))) {
+        firstActual = Number(entry.frozenFirstActual);
+        seedContext = Number(entry.frozenSeedContext);
+      }
     } else {
       continue;
     }
 
-    actual += compactionCost;
-
-    const baseline = entry.triggerType === 'cold'
-      ? baseCtx + Math.max(0, n - 1) * CACHE_READ_WEIGHT * baseCtx
-      : n * CACHE_READ_WEIGHT * baseCtx;
+    const actual = actualSteps + compactionCost;
+    const firstBase = entry.triggerType === 'cold' ? baseCtx : CACHE_READ_WEIGHT * baseCtx;
+    let baseline = 0;
+    if (firstActual !== null && seedContext !== null) {
+      const avoidedPrefix = Math.max(0, baseCtx - seedContext);
+      baseline = firstBase + (actualSteps - firstActual) + Math.max(0, n - 1) * CACHE_READ_WEIGHT * avoidedPrefix;
+    } else {
+      baseline = entry.triggerType === 'cold'
+        ? baseCtx + Math.max(0, n - 1) * CACHE_READ_WEIGHT * baseCtx
+        : n * CACHE_READ_WEIGHT * baseCtx;
+    }
 
     if (baseline <= 0) continue;
     totalActual += actual;

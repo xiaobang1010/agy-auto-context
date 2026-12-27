@@ -1135,9 +1135,12 @@ export function createSidecarServer({
               cpCost = Math.round((Number(cp.inputTokens) || 0) + 0.1 * (Number(cp.cacheReadTokens) || 0));
             }
           }
+          const state = loadState(pluginDataDir);
+          const chainId = state.chains?.[conversationId]?.chainId || state.handoffTargets?.[conversationId]?.chainId || '';
           appendLedgerEntry(pluginDataDir, {
             oldConversationId: conversationId,
             newConversationId: conversationId,
+            chainId,
             mode: 'in_place',
             afterStepIndex: cpStepIndex,
             compactionCostTokens: cpCost,
