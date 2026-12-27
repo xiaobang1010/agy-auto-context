@@ -1171,8 +1171,16 @@ export function formatTemplate(tpl, vars = {}) {
   ));
 }
 
+function formatScaledUnit(value, unit) {
+  if (value >= 100) return `${Math.round(value)}${unit}`;
+  if (value >= 10) return `${value.toFixed(1).replace(/\.0$/, '')}${unit}`;
+  return `${value.toFixed(2).replace(/\.?0+$/, '')}${unit}`;
+}
+
 export function formatTokensK(tokens) {
-  const n = Number(tokens) || 0;
+  const n = Math.max(0, Number(tokens) || 0);
+  if (n >= 999_500_000) return formatScaledUnit(n / 1_000_000_000, 'B');
+  if (n >= 999_500) return formatScaledUnit(n / 1_000_000, 'M');
   const k = n / 1000;
   if (k >= 100) return `${Math.round(k)}K`;
   if (k >= 10) return `${k.toFixed(1).replace(/\.0$/, '')}K`;

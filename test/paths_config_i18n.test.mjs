@@ -11,6 +11,7 @@ import {
   formatHistoryNavMarkdown,
   formatNoticeMarkdown,
   formatTitleCont,
+  formatTokensK,
   normalizeLocale,
 } from '../src/i18n.mjs';
 import {
@@ -155,6 +156,16 @@ test('i18n: covers all 30 locales with zero emoji, clean product copy, and conve
   assert.equal(formatTitleCont('DarwinADE 桌面壳（续）', 'zh-CN'), 'DarwinADE 桌面壳（续）');
   assert.equal(formatTitleCont('', 'zh-CN'), '新会话');
   assert.equal(formatTitleCont('', 'en'), 'New conversation');
+
+  assert.equal(formatTokensK(75000), '75K');
+  assert.equal(formatTokensK(312000), '312K');
+  assert.equal(formatTokensK(999600), '1M');
+  assert.equal(formatTokensK(1170000), '1.17M');
+  assert.equal(formatTokensK(12500000), '12.5M');
+  assert.equal(formatTokensK(150000000), '150M');
+  assert.equal(formatTokensK(999600000), '1B');
+  assert.equal(formatTokensK(1250000000), '1.25B');
+  assert.equal(formatTokensK(15600000000), '15.6B');
 
   const md = formatNoticeMarkdown({
     locale: 'zh-CN',

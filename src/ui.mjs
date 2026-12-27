@@ -610,8 +610,17 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     }
   });
 
-  function fmtK(tokens) {
-    const k = (Number(tokens) || 0) / 1000;
+  function fmtUnit(value, unit) {
+    if (value >= 100) return Math.round(value) + unit;
+    if (value >= 10) return value.toFixed(1).replace(/\\.0$/, '') + unit;
+    return value.toFixed(2).replace(/\\.?0+$/, '') + unit;
+  }
+
+  function fmtTokens(tokens) {
+    const n = Math.max(0, Number(tokens) || 0);
+    if (n >= 999500000) return fmtUnit(n / 1000000000, 'B');
+    if (n >= 999500) return fmtUnit(n / 1000000, 'M');
+    const k = n / 1000;
     if (k >= 100) return Math.round(k) + 'K';
     return k.toFixed(1) + 'K';
   }
@@ -733,7 +742,7 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
       arc.style.strokeDashoffset = offset.toFixed(2);
       arc.style.stroke = pct >= 90 ? 'var(--warning)' : 'var(--primary)';
       $('ring-pct').textContent = pct + '%';
-      $('ring-sub').textContent = fmtK(cur.contextTokens || 0) + ' / ' + cfg.hotMaxContextK + 'K';
+      $('ring-sub').textContent = fmtTokens(cur.contextTokens || 0) + ' / ' + fmtTokens(maxTokens);
       $('val-hit').textContent = typeof cur.cacheHitRate === 'number'
         ? (cur.cacheHitRate * 100).toFixed(1) + '%'
         : '--';
@@ -742,7 +751,7 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
       arc.style.strokeDashoffset = RING_CIRCUMFERENCE.toFixed(2);
       arc.style.stroke = 'var(--primary)';
       $('ring-pct').textContent = '0%';
-      $('ring-sub').textContent = '0K / ' + cfg.hotMaxContextK + 'K';
+      $('ring-sub').textContent = '0K / ' + fmtTokens(maxTokens);
       $('val-hit').textContent = '--';
       $('val-idle').textContent = '0' + latestMsg.unitMinShort + ' / ' + cfg.coldIdleMinutes + latestMsg.unitMinShort;
     }
@@ -755,10 +764,10 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
       row.classList.remove('hidden');
       const isSaved = s.savedTokens >= 0;
       $('lbl-savings').textContent = isSaved ? latestMsg.totalSaved : latestMsg.totalExtra;
-      const absK = fmtK(Math.abs(s.savedTokens));
+      const absFormatted = fmtTokens(Math.abs(s.savedTokens));
       const absPct = Math.abs(s.savedPct).toFixed(1) + '%';
       const valEl = $('val-savings');
-      valEl.textContent = isSaved ? (absK + ' (' + absPct + ')') : ('+' + absK + ' (+' + absPct + ')');
+      valEl.textContent = isSaved ? (absFormatted + ' (' + absPct + ')') : ('+' + absFormatted + ' (+' + absPct + ')');
       valEl.style.color = isSaved ? 'var(--success)' : 'var(--error)';
     } else {
       row.classList.add('hidden');
@@ -1130,7 +1139,7 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
       metaEl.className = 'hist-seg-meta nums';
       if (seg.contextTokens > 0) {
         const ctxSpan = document.createElement('span');
-        ctxSpan.textContent = fmtK(seg.contextTokens);
+        ctxSpan.textContent = fmtTokens(seg.contextTokens);
         metaEl.appendChild(ctxSpan);
       }
       const tagEl = document.createElement('span');
