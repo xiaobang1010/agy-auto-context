@@ -8,7 +8,10 @@ import {
   MESSAGES,
   SUPPORTED_LOCALES,
   detectLocale,
+  formatFallbackNoticeMarkdown,
   formatHistoryNavMarkdown,
+  formatInPlaceNoticeMarkdown,
+  formatInPlaceTurnEndNoticeMarkdown,
   formatNoticeMarkdown,
   formatTitleCont,
   formatTokensK,
@@ -175,11 +178,41 @@ test('i18n: covers all 30 locales with zero emoji, clean product copy, and conve
     newTitle: 'DarwinADE 桌面壳（续）',
     newConversationId: '11111111-2222-3333-4444-555555555555',
   });
-  const lines = md.split('\n\n');
-  assert.equal(lines.length, 2);
-  assert.equal(lines[0], '动态上下文 · 上下文已达 312K，已自动续接至新会话');
-  assert.equal(lines[1], '### [**DarwinADE 桌面壳（续） →**](conversation://11111111-2222-3333-4444-555555555555)');
+  assert.equal(
+    md,
+    '> [!TIP]  \n> **动态上下文 · 已自动续接至新会话**（上下文已达 312K）  \n> [**DarwinADE 桌面壳（续） →**](conversation://11111111-2222-3333-4444-555555555555)',
+  );
   assert.equal(EMOJI_RE.test(md), false);
+
+  const turnEndMd = formatInPlaceTurnEndNoticeMarkdown({
+    locale: 'zh-CN',
+    triggerType: 'hot',
+    contextTokens: 301000,
+    idleMinutes: 1,
+  });
+  assert.equal(
+    turnEndMd,
+    '---\n\n> [!NOTE]  \n> **动态上下文 · 正在执行原地压缩**（上下文已达 301K）  \n> 正在自动执行原生 `/compact`，请稍候片刻再输入。',
+  );
+
+  const inPlaceMd = formatInPlaceNoticeMarkdown({
+    locale: 'zh-CN',
+    triggerType: 'hot',
+    contextTokens: 301000,
+    idleMinutes: 1,
+  });
+  assert.ok(inPlaceMd.startsWith('> [!NOTE]  \n> **动态上下文 · 正在执行原地压缩**（上下文已达 301K）  \n> '));
+
+  const fallbackMd = formatFallbackNoticeMarkdown({
+    locale: 'zh-CN',
+    triggerType: 'hot',
+    contextTokens: 301000,
+    idleMinutes: 1,
+  });
+  assert.equal(
+    fallbackMd,
+    '> [!WARNING]  \n> **动态上下文 · 暂不支持自动续接**（上下文已达 301K）  \n> 当前环境暂无法自动续接，建议手动新建会话继续。',
+  );
 
   const navArchive = formatHistoryNavMarkdown({
     locale: 'zh-CN',
@@ -188,7 +221,7 @@ test('i18n: covers all 30 locales with zero emoji, clean product copy, and conve
     ],
     oldSessionAction: 'archive',
   });
-  assert.ok(navArchive.includes('自动归档'));
+  assert.ok(navArchive.startsWith('> [!NOTE]  \n> **动态上下文 · 已接续前序会话**（原会话已自动归档保留，不占侧边栏）  \n> '));
   assert.ok(navArchive.includes('[第 1 段 · Clone Git Repository](conversation://11111111-2222-3333-4444-555555555555)'));
   assert.ok(navArchive.includes('sidecar://dynamic-context/bridge/?view=history'));
   assert.equal(navArchive.includes('file://'), false);
@@ -201,7 +234,19 @@ test('i18n: covers all 30 locales with zero emoji, clean product copy, and conve
     ],
     oldSessionAction: 'delete',
   });
+  assert.ok(navDeleted.startsWith('> [!NOTE]  \n> **动态上下文 · 已接续前序会话**（原会话完整记录已备份至本地）  \n> '));
   assert.equal(navDeleted.includes('conversation://'), false);
   assert.ok(navDeleted.includes('sidecar://dynamic-context/bridge/?view=history'));
   assert.equal(navDeleted.includes('file://'), false);
+
+  const jaNotice = formatNoticeMarkdown({
+    locale: 'ja',
+    triggerType: 'hot',
+    contextTokens: 300000,
+    idleMinutes: 2,
+    newTitle: '続',
+    newConversationId: '11111111-2222-3333-4444-555555555555',
+  });
+  assert.ok(jaNotice.startsWith('> [!TIP]  \n> '));
+  assert.ok(jaNotice.includes('[**続 →**](conversation://11111111-2222-3333-4444-555555555555)'));
 });
