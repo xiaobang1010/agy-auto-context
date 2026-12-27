@@ -210,6 +210,7 @@ export async function executeCompactedHandoff({
 
   const isColdMention = triggerType === 'cold';
   let summaryMode = isColdMention ? 'mention:@conversation' : 'local';
+  let compactionCostTokens = 0;
   let handoffPath = '';
   let prompt = '';
 
@@ -251,6 +252,9 @@ export async function executeCompactedHandoff({
       });
       if (compacted.ok && compacted.summary) {
         summaryMode = `llm:${compacted.model}`;
+        const uIn = Number(compacted.usage?.inputTokens) || 0;
+        const uCache = Number(compacted.usage?.cacheReadTokens) || 0;
+        compactionCostTokens = Math.round(uIn + 0.1 * uCache);
         handoffMarkdown = formatCompactedHandoffMarkdown({
           conversationId: oldConversationId,
           chainId,
@@ -327,6 +331,7 @@ export async function executeCompactedHandoff({
     newConversationId,
     chainId,
     summaryMode,
+    compactionCostTokens,
     triggerType: triggerType === 'cold' ? 'cold' : 'hot',
     oldContextTokens: effectiveContextTokens,
     idleMinutes,
@@ -523,7 +528,9 @@ export function createSidecarServer({
 
       const chainId = convId ? (state.chains[convId]?.chainId || '') : '';
       const chainPath = chainId ? resolveChainMarkdownPath(pluginDataDir, chainId) : '';
-      const savings = computeSavingsSummary({ pluginDataDir, env, readMetricsFn });
+      const savings = convId
+        ? computeSavingsSummary({ pluginDataDir, conversationId: convId, env, readMetricsFn })
+        : { hasData: false, countedHandoffs: 0, savedTokens: 0, savedPct: 0, totalActual: 0, totalBaseline: 0 };
       const compactingAt = convId ? Number(state.inPlaceCompacting?.[convId]) || 0 : 0;
       const inPlaceCompacting = compactingAt > 0 && (Date.now() - compactingAt) < 180000;
       sendJson(res, 200, {
@@ -720,11 +727,22 @@ export function createSidecarServer({
         clearInPlaceCompacting(pluginDataDir, conversationId);
         if (body.ok === true) {
           const title = typeof body.title === 'string' ? body.title : '';
+          const cpStepIndex = Number.isFinite(Number(body.checkpointStepIndex)) ? Number(body.checkpointStepIndex) : 0;
+          let cpCost = 0;
+          const cpTxPath = resolveSafeTranscriptPath({ conversationId, env });
+          if (cpTxPath) {
+            const cpMetrics = analyzeEntries(parseTranscriptEntries(cpTxPath));
+            const cp = cpMetrics.checkpoints.find((c) => Number(c.stepIndex) === cpStepIndex);
+            if (cp) {
+              cpCost = Math.round((Number(cp.inputTokens) || 0) + 0.1 * (Number(cp.cacheReadTokens) || 0));
+            }
+          }
           appendLedgerEntry(pluginDataDir, {
             oldConversationId: conversationId,
             newConversationId: conversationId,
             mode: 'in_place',
-            afterStepIndex: Number.isFinite(Number(body.checkpointStepIndex)) ? Number(body.checkpointStepIndex) : 0,
+            afterStepIndex: cpStepIndex,
+            compactionCostTokens: cpCost,
             summaryMode: 'native:/compact',
             triggerType: body.triggerType === 'cold' ? 'cold' : 'hot',
             oldContextTokens: Number(body.oldContextTokens) || 0,

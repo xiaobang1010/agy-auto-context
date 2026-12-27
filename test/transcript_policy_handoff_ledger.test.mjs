@@ -838,7 +838,11 @@ test('ledger: computes cold/hot counterfactual savings, net loss, and zero-step 
       });
       const inPlaceSummary = computeSavingsSummary({
         pluginDataDir: inPlaceDir,
+        conversationId: 'conv-in-place',
         readMetricsFn: () => ({
+          checkpoints: [
+            { stepIndex: 20, inputTokens: 3000, cacheReadTokens: 300000, outputTokens: 2000 },
+          ],
           plannerSteps: [
             { stepIndex: 18, inputTokens: 10000, cacheReadTokens: 290000 },
             { stepIndex: 22, inputTokens: 20000, cacheReadTokens: 0 },
@@ -849,8 +853,17 @@ test('ledger: computes cold/hot counterfactual savings, net loss, and zero-step 
       assert.equal(inPlaceSummary.hasData, true);
       assert.equal(inPlaceSummary.countedHandoffs, 1);
       assert.equal(inPlaceSummary.totalBaseline, 60000);
-      assert.equal(inPlaceSummary.totalActual, 24000);
-      assert.equal(inPlaceSummary.savedTokens, 36000);
+      assert.equal(inPlaceSummary.totalActual, 57000);
+      assert.equal(inPlaceSummary.savedTokens, 3000);
+
+      const unrelatedSummary = computeSavingsSummary({
+        pluginDataDir: inPlaceDir,
+        conversationId: 'conv-never-used',
+        readMetricsFn: () => ({
+          plannerSteps: [{ stepIndex: 1, inputTokens: 10000, cacheReadTokens: 50000 }],
+        }),
+      });
+      assert.equal(unrelatedSummary.hasData, false);
     } finally {
       rmSync(inPlaceDir, { recursive: true, force: true });
     }
