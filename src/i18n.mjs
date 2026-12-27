@@ -56,10 +56,6 @@ const BASE_EN = Object.freeze({
   historyNavHeaderKeep: '{product} · Continued from earlier session (previous session remains in sidebar)',
   historyNavHeaderDelete: '{product} · Continued from earlier session (full history saved locally)',
   historyOpenPanelLink: 'Full stitched history',
-  historyOpenDocLink: 'Full-width doc',
-  noticeHintArchive: 'This conversation will be auto-archived (not deleted). Reopen it or open the full stitched history anytime from the top of the new conversation.',
-  noticeHintKeep: 'This conversation stays in your sidebar, and you can also jump back or open the full stitched history from the top of the new conversation.',
-  noticeHintDelete: 'Full history is backed up locally; open the stitched history viewer anytime from the top of the new conversation.',
   historySegmentLabel: 'Part {num}',
   historyFileLink: 'View stitched history',
   historyCardTitle: 'Stitched history',
@@ -133,10 +129,6 @@ const RAW_MESSAGES = {
     historyNavHeaderKeep: '{product} · 已接续前序会话（原会话保留在左侧栏）',
     historyNavHeaderDelete: '{product} · 已接续前序会话（原会话完整记录已备份至本地）',
     historyOpenPanelLink: '打开完整拼接历史',
-    historyOpenDocLink: '大屏完整文档',
-    noticeHintArchive: '原会话将自动归档保留（不会丢失），进入新会话后可在顶部一键跳回原会话，或直接打开完整拼接历史。',
-    noticeHintKeep: '原会话保留在左侧栏，进入新会话后也可从顶部一键跳回或打开完整拼接历史。',
-    noticeHintDelete: '原会话完整记录已备份至本地，进入新会话后可在顶部一键打开完整拼接历史。',
     historySegmentLabel: '第 {num} 段',
     historyFileLink: '查看本地完整历史',
     historyCardTitle: '完整拼接历史',
@@ -207,10 +199,6 @@ const RAW_MESSAGES = {
     historyNavHeaderKeep: '{product} · 已接續前序對話（原對話保留在左側欄）',
     historyNavHeaderDelete: '{product} · 已接續前序對話（原對話完整紀錄已備份至本機）',
     historyOpenPanelLink: '開啟完整拼接歷史',
-    historyOpenDocLink: '大螢幕完整文件',
-    noticeHintArchive: '原對話將自動封存保留（不會遺失），進入新對話後可在頂部一鍵跳回原對話，或直接開啟完整拼接歷史。',
-    noticeHintKeep: '原對話保留在左側欄，進入新對話後也可從頂部一鍵跳回或開啟完整拼接歷史。',
-    noticeHintDelete: '原對話完整紀錄已備份至本機，進入新對話後可在頂部一鍵開啟完整拼接歷史。',
     historySegmentLabel: '第 {num} 段',
     historyFileLink: '查看本機完整歷史',
     historyCardTitle: '完整拼接歷史',
@@ -1213,18 +1201,12 @@ export function formatReason({ locale, triggerType, contextTokens, idleMinutes }
   return formatTemplate(msg.reasonHot, { ctx: formatTokensK(contextTokens) });
 }
 
-export function formatNoticeMarkdown({ locale, triggerType, contextTokens, idleMinutes, newTitle, newConversationId, oldSessionAction = '' }) {
+export function formatNoticeMarkdown({ locale, triggerType, contextTokens, idleMinutes, newTitle, newConversationId }) {
   const msg = getMessages(locale);
   const reason = formatReason({ locale, triggerType, contextTokens, idleMinutes });
   const line1 = formatTemplate(msg.noticeLine1, { product: msg.productName, reason });
   const titleText = escapeMarkdownLinkText(newTitle || msg.untitledSession);
   const line2 = `### [**${titleText} →**](conversation://${newConversationId})`;
-  const hintKey = oldSessionAction === 'archive'
-    ? 'noticeHintArchive'
-    : (oldSessionAction === 'keep' ? 'noticeHintKeep' : (oldSessionAction === 'delete' ? 'noticeHintDelete' : ''));
-  if (hintKey && msg[hintKey]) {
-    return `${line1}\n\n${line2}\n\n${msg[hintKey]}`;
-  }
   return `${line1}\n\n${line2}`;
 }
 
@@ -1246,13 +1228,7 @@ export function formatInPlaceTurnEndNoticeMarkdown({ locale, triggerType, contex
   return formatTemplate(msg.noticeInPlaceTurnEnd, { product: msg.productName, reason });
 }
 
-function toFileUrl(filePath) {
-  const normalized = String(filePath || '').replace(/\\/g, '/');
-  if (!normalized) return '';
-  return normalized.startsWith('/') ? `file://${normalized}` : `file:///${normalized}`;
-}
-
-export function formatHistoryNavMarkdown({ locale, segments = [], chainMarkdownPath = '', oldSessionAction = 'archive' }) {
+export function formatHistoryNavMarkdown({ locale, segments = [], oldSessionAction = 'archive' }) {
   const msg = getMessages(locale);
   if (!Array.isArray(segments) || segments.length === 0) return '';
   const segLinks = [];
@@ -1279,9 +1255,6 @@ export function formatHistoryNavMarkdown({ locale, segments = [], chainMarkdownP
     actionParts.push(`← ${msg.historyNavPrefix} ${segLinks.join(' · ')}`);
   }
   actionParts.push(`[${escapeMarkdownLinkText(msg.historyOpenPanelLink)}](sidecar://dynamic-context/bridge/?view=history)`);
-  if (chainMarkdownPath) {
-    actionParts.push(`[${escapeMarkdownLinkText(msg.historyOpenDocLink)}](${toFileUrl(chainMarkdownPath)})`);
-  }
 
   return `${headerLine}\n\n${actionParts.join(' · ')}`;
 }

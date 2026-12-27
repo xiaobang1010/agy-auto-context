@@ -15,7 +15,6 @@ import {
   ensureDir,
   isValidConversationId,
   readJsonSafe,
-  resolveChainMarkdownPath,
   resolvePluginDataDir,
   resolveSafeTranscriptPath,
 } from './paths.mjs';
@@ -76,11 +75,9 @@ function maybeBuildHistoryNavOutput({ pluginDataDir, conversationId, invocationN
       || (pendingOldId === s.conversationId && pendingAction === 'delete')
       || (!state?.cleanedUp?.[s.conversationId] && !pendingOldId && config.oldSessionAction === 'delete'),
   }));
-  const chainMd = resolveChainMarkdownPath(pluginDataDir, chainId) || '';
   const markdown = formatHistoryNavMarkdown({
     locale,
     segments,
-    chainMarkdownPath: chainMd,
     oldSessionAction: pendingAction || config.oldSessionAction,
   });
   if (!markdown) return null;
@@ -344,7 +341,6 @@ export async function runPreInvocationHook({
       idleMinutes: decision.idleMinutes,
       newTitle: response.newTitle,
       newConversationId: response.newConversationId,
-      oldSessionAction: config.oldSessionAction,
     });
 
     return {
