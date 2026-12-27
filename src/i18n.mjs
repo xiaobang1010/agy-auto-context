@@ -45,16 +45,16 @@ const BASE_EN = Object.freeze({
   untitledSession: 'New conversation',
   reasonHot: 'Context reached {ctx}',
   reasonCold: 'Idle for {mins} min',
-  noticeLine1: '{product} · {reason}, continued in a new conversation',
-  noticeInPlace: '{product} · {reason}, running native `/compact` in this window and will resend your message automatically.',
-  noticeInPlaceTurnEnd: '{product} · {reason}, running native `/compact` in this window — please wait a moment before sending your next message.',
-  fallbackNotice: '{product} · {reason}. Automatic continuation is unavailable here; consider starting a new conversation.',
+  noticeLine1: '**{product} · Continued in a new conversation** ({reason})',
+  noticeInPlace: '**{product} · Running in-place compaction** ({reason})\nRunning native `/compact` in this window and will resend your message automatically.',
+  noticeInPlaceTurnEnd: '**{product} · Running in-place compaction** ({reason})\nRunning native `/compact` in this window — please wait a moment before sending your next message.',
+  fallbackNotice: '**{product} · Automatic continuation unavailable** ({reason})\nAutomatic continuation is unavailable here; consider starting a new conversation.',
   noActiveSession: 'No active conversation',
   invalidRange: 'Min trigger cannot exceed context limit',
   historyNavPrefix: 'Prior segments:',
-  historyNavHeaderArchive: '{product} · Continued from earlier session (archived to keep sidebar clean; nothing is lost)',
-  historyNavHeaderKeep: '{product} · Continued from earlier session (previous session remains in sidebar)',
-  historyNavHeaderDelete: '{product} · Continued from earlier session (full history saved locally)',
+  historyNavHeaderArchive: '**{product} · Continued from earlier session** (archived to keep sidebar clean; nothing is lost)',
+  historyNavHeaderKeep: '**{product} · Continued from earlier session** (previous session remains in sidebar)',
+  historyNavHeaderDelete: '**{product} · Continued from earlier session** (full history saved locally)',
   historyOpenPanelLink: 'Full stitched history',
   historySegmentLabel: 'Part {num}',
   historyFileLink: 'View stitched history',
@@ -118,16 +118,16 @@ const RAW_MESSAGES = {
     untitledSession: '新会话',
     reasonHot: '上下文已达 {ctx}',
     reasonCold: '空闲 {mins} 分钟',
-    noticeLine1: '{product} · {reason}，已自动续接至新会话',
-    noticeInPlace: '{product} · {reason}，正在当前窗口自动执行原生 `/compact`，压缩完成后将自动续发你的消息。',
-    noticeInPlaceTurnEnd: '{product} · {reason}，正在当前窗口自动执行原生 `/compact` 原地压缩，请稍候片刻再输入。',
-    fallbackNotice: '{product} · {reason}，当前环境暂不支持自动续接，建议新建会话继续。',
+    noticeLine1: '**{product} · 已自动续接至新会话**（{reason}）',
+    noticeInPlace: '**{product} · 正在执行原地压缩**（{reason}）\n正在当前窗口自动执行原生 `/compact`，压缩完成后将自动续发你的消息。',
+    noticeInPlaceTurnEnd: '**{product} · 正在执行原地压缩**（{reason}）\n正在自动执行原生 `/compact`，请稍候片刻再输入。',
+    fallbackNotice: '**{product} · 暂不支持自动续接**（{reason}）\n当前环境暂无法自动续接，建议手动新建会话继续。',
     noActiveSession: '暂无活跃会话',
     invalidRange: '最小触发不能高于上下文上限',
     historyNavPrefix: '原会话直达：',
-    historyNavHeaderArchive: '{product} · 已接续前序会话（原会话已自动归档保留，不占侧边栏）',
-    historyNavHeaderKeep: '{product} · 已接续前序会话（原会话保留在左侧栏）',
-    historyNavHeaderDelete: '{product} · 已接续前序会话（原会话完整记录已备份至本地）',
+    historyNavHeaderArchive: '**{product} · 已接续前序会话**（原会话已自动归档保留，不占侧边栏）',
+    historyNavHeaderKeep: '**{product} · 已接续前序会话**（原会话保留在左侧栏）',
+    historyNavHeaderDelete: '**{product} · 已接续前序会话**（原会话完整记录已备份至本地）',
     historyOpenPanelLink: '打开完整拼接历史',
     historySegmentLabel: '第 {num} 段',
     historyFileLink: '查看本地完整历史',
@@ -188,16 +188,16 @@ const RAW_MESSAGES = {
     untitledSession: '新對話',
     reasonHot: '上下文已達 {ctx}',
     reasonCold: '閒置 {mins} 分鐘',
-    noticeLine1: '{product} · {reason}，已自動續接至新對話',
-    noticeInPlace: '{product} · {reason}，正在目前視窗自動執行原生 `/compact`，壓縮完成後將自動續發你的訊息。',
-    noticeInPlaceTurnEnd: '{product} · {reason}，正在目前視窗自動執行原生 `/compact` 原地壓縮，請稍候片刻再輸入。',
-    fallbackNotice: '{product} · {reason}，目前環境暫不支援自動續接，建議開啟新對話繼續。',
+    noticeLine1: '**{product} · 已自動續接至新對話**（{reason}）',
+    noticeInPlace: '**{product} · 正在執行原地壓縮**（{reason}）\n正在目前視窗自動執行原生 `/compact`，壓縮完成後將自動續發你的訊息。',
+    noticeInPlaceTurnEnd: '**{product} · 正在執行原地壓縮**（{reason}）\n正在自動執行原生 `/compact`，請稍候片刻再輸入。',
+    fallbackNotice: '**{product} · 暫不支援自動續接**（{reason}）\n目前環境暫無法自動續接，建議手動開啟新對話繼續。',
     noActiveSession: '尚無進行中的對話',
     invalidRange: '最小觸發不可高於上下文上限',
     historyNavPrefix: '原對話直達：',
-    historyNavHeaderArchive: '{product} · 已接續前序對話（原對話已自動封存保留，不佔側邊欄）',
-    historyNavHeaderKeep: '{product} · 已接續前序對話（原對話保留在左側欄）',
-    historyNavHeaderDelete: '{product} · 已接續前序對話（原對話完整紀錄已備份至本機）',
+    historyNavHeaderArchive: '**{product} · 已接續前序對話**（原對話已自動封存保留，不佔側邊欄）',
+    historyNavHeaderKeep: '**{product} · 已接續前序對話**（原對話保留在左側欄）',
+    historyNavHeaderDelete: '**{product} · 已接續前序對話**（原對話完整紀錄已備份至本機）',
     historyOpenPanelLink: '開啟完整拼接歷史',
     historySegmentLabel: '第 {num} 段',
     historyFileLink: '查看本機完整歷史',
@@ -1209,31 +1209,44 @@ export function formatReason({ locale, triggerType, contextTokens, idleMinutes }
   return formatTemplate(msg.reasonHot, { ctx: formatTokensK(contextTokens) });
 }
 
+function formatAlertBlock(type, lines, { leadingDivider = false } = {}) {
+  const expanded = lines
+    .flatMap((line) => String(line ?? '').split('\n'))
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const body = expanded.map((line) => `> ${line}`).join('  \n');
+  const block = `> [!${type}]  \n${body}`;
+  return leadingDivider ? `---\n\n${block}` : block;
+}
+
 export function formatNoticeMarkdown({ locale, triggerType, contextTokens, idleMinutes, newTitle, newConversationId }) {
   const msg = getMessages(locale);
   const reason = formatReason({ locale, triggerType, contextTokens, idleMinutes });
   const line1 = formatTemplate(msg.noticeLine1, { product: msg.productName, reason });
   const titleText = escapeMarkdownLinkText(newTitle || msg.untitledSession);
-  const line2 = `### [**${titleText} →**](conversation://${newConversationId})`;
-  return `${line1}\n\n${line2}`;
+  const line2 = `[**${titleText} →**](conversation://${newConversationId})`;
+  return formatAlertBlock('TIP', [line1, line2]);
 }
 
 export function formatFallbackNoticeMarkdown({ locale, triggerType, contextTokens, idleMinutes }) {
   const msg = getMessages(locale);
   const reason = formatReason({ locale, triggerType, contextTokens, idleMinutes });
-  return formatTemplate(msg.fallbackNotice, { product: msg.productName, reason });
+  const text = formatTemplate(msg.fallbackNotice, { product: msg.productName, reason });
+  return formatAlertBlock('WARNING', [text]);
 }
 
 export function formatInPlaceNoticeMarkdown({ locale, triggerType, contextTokens, idleMinutes }) {
   const msg = getMessages(locale);
   const reason = formatReason({ locale, triggerType, contextTokens, idleMinutes });
-  return formatTemplate(msg.noticeInPlace, { product: msg.productName, reason });
+  const text = formatTemplate(msg.noticeInPlace, { product: msg.productName, reason });
+  return formatAlertBlock('NOTE', [text]);
 }
 
 export function formatInPlaceTurnEndNoticeMarkdown({ locale, triggerType, contextTokens, idleMinutes }) {
   const msg = getMessages(locale);
   const reason = formatReason({ locale, triggerType, contextTokens, idleMinutes });
-  return formatTemplate(msg.noticeInPlaceTurnEnd, { product: msg.productName, reason });
+  const text = formatTemplate(msg.noticeInPlaceTurnEnd, { product: msg.productName, reason });
+  return formatAlertBlock('NOTE', [text], { leadingDivider: true });
 }
 
 export function formatHistoryNavMarkdown({ locale, segments = [], oldSessionAction = 'archive' }) {
@@ -1264,5 +1277,5 @@ export function formatHistoryNavMarkdown({ locale, segments = [], oldSessionActi
   }
   actionParts.push(`[${escapeMarkdownLinkText(msg.historyOpenPanelLink)}](sidecar://dynamic-context/bridge/?view=history)`);
 
-  return `${headerLine}\n\n${actionParts.join(' · ')}`;
+  return formatAlertBlock('NOTE', [headerLine, actionParts.join(' · ')]);
 }
