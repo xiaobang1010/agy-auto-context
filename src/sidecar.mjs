@@ -32,6 +32,7 @@ import {
   markInPlaceCompactPending,
   markInPlaceCompacting,
   markInternalHelper,
+  markPendingCompactNotice,
   recordHandoffState,
   saveDetectedLocale,
   unmarkInternalHelper,
@@ -1178,6 +1179,13 @@ export function createSidecarServer({
             newTitle: title,
             createdAt: Date.now(),
           });
+          if (body.origin !== 'post_invocation') {
+            markPendingCompactNotice(pluginDataDir, conversationId, {
+              triggerType: body.triggerType === 'cold' ? 'cold' : 'hot',
+              contextTokens: Number(body.oldContextTokens) || 0,
+              idleMinutes: Number(body.idleMinutes) || 0,
+            });
+          }
         } else if (body.reason === 'compact_not_started' || body.reason === 'compact_timeout') {
           markInPlaceCompactPending(pluginDataDir, conversationId, {
             baselineCheckpointCount: Number(body.baselineCheckpointCount) || 0,

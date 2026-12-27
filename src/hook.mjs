@@ -9,9 +9,10 @@ import {
   detectLocale,
   formatFallbackNoticeMarkdown,
   formatHistoryNavMarkdown,
+  formatInPlaceCompletedNoticeMarkdown,
   formatNoticeMarkdown,
 } from './i18n.mjs';
-import { loadState, markHistoryNavInjected, recordReminderState } from './ledger.mjs';
+import { clearPendingCompactNotice, loadState, markHistoryNavInjected, recordReminderState } from './ledger.mjs';
 import {
   ensureDir,
   isValidConversationId,
@@ -184,6 +185,41 @@ export async function runPreInvocationHook({
     }
 
     const lastUserInput = typeof stdinPayload.lastUserInput === 'string' ? stdinPayload.lastUserInput : '';
+    const isCompactSlash = lastUserInput.trim().startsWith('/compact');
+    let pendingNoticeStep = null;
+    if (invocationNum === 0 && !isCompactSlash && state.pendingCompactNotice?.[conversationId]) {
+      const pendingNotice = state.pendingCompactNotice[conversationId];
+      clearPendingCompactNotice(pluginDataDir, conversationId);
+      const noticeLocale = detectLocale({
+        configLanguage: config.language,
+        detectedLocale: state.detectedLocale,
+        env,
+        textSample: lastUserInput,
+      });
+      pendingNoticeStep = {
+        systemMessage: {
+          systemMessage: '',
+          metadata: {
+            user_markdown: formatInPlaceCompletedNoticeMarkdown({
+              locale: noticeLocale,
+              triggerType: pendingNotice.triggerType || 'hot',
+              contextTokens: pendingNotice.contextTokens || 0,
+              idleMinutes: pendingNotice.idleMinutes || 0,
+            }),
+          },
+        },
+      };
+    }
+
+    const withPendingNotice = (output = {}) => {
+      if (!pendingNoticeStep) return output;
+      const existing = Array.isArray(output?.injectSteps) ? output.injectSteps : [];
+      return {
+        ...output,
+        injectSteps: [pendingNoticeStep, ...existing],
+      };
+    };
+
     const historyNav = maybeBuildHistoryNavOutput({
       pluginDataDir,
       conversationId,
@@ -195,7 +231,7 @@ export async function runPreInvocationHook({
       env,
       nowMs,
     });
-    if (historyNav) return historyNav;
+    if (historyNav) return withPendingNotice(historyNav);
 
     const hasAttachment = Boolean(metrics.latestUserInput?.hasAttachment);
     const attachmentPaths = Array.isArray(metrics.latestUserInput?.mediaPaths) ? metrics.latestUserInput.mediaPaths : [];
@@ -228,10 +264,10 @@ export async function runPreInvocationHook({
       nowMs,
     });
 
-    if (!decision.shouldHandoff) return {};
+    if (!decision.shouldHandoff) return withPendingNotice({});
 
     if (config.nativeCompact && decision.triggerType === 'hot' && nativeCompactSupported) {
-      return {};
+      return withPendingNotice({});
     }
 
     const locale = detectLocale({
@@ -243,7 +279,7 @@ export async function runPreInvocationHook({
 
     if (!bridge || !bridge.port || !bridge.token) {
       logHookError(pluginDataDir, `bridge unavailable for ${conversationId}`);
-      return buildFallbackOutput({
+      return withPendingNotice(buildFallbackOutput({
         pluginDataDir,
         conversationId,
         lastAssistantTimestampMs: metrics.lastAssistantTimestampMs,
@@ -254,7 +290,7 @@ export async function runPreInvocationHook({
         contextTokens: decision.contextTokens,
         idleMinutes: decision.idleMinutes,
         nowMs,
-      });
+      }));
     }
 
     const effectiveModel = resolveEffectiveModel({
@@ -288,7 +324,7 @@ export async function runPreInvocationHook({
       }
     } catch (err) {
       logHookError(pluginDataDir, `handoff request failed for ${conversationId}: ${err?.message || err}`);
-      return buildFallbackOutput({
+      return withPendingNotice(buildFallbackOutput({
         pluginDataDir,
         conversationId,
         lastAssistantTimestampMs: metrics.lastAssistantTimestampMs,
@@ -299,7 +335,7 @@ export async function runPreInvocationHook({
         contextTokens: decision.contextTokens,
         idleMinutes: decision.idleMinutes,
         nowMs,
-      });
+      }));
     }
 
     const finalLocale = response.locale || locale;
@@ -312,7 +348,7 @@ export async function runPreInvocationHook({
       newConversationId: response.newConversationId,
     });
 
-    return {
+    return withPendingNotice({
       terminationBehavior: 'terminate',
       injectSteps: [
         {
@@ -324,7 +360,7 @@ export async function runPreInvocationHook({
           },
         },
       ],
-    };
+    });
   } catch (err) {
     logHookError(pluginDataDir, `unhandled hook error: ${err?.message || err}`);
     return {};

@@ -231,6 +231,7 @@ export function loadState(pluginDataDir) {
     internalHelpers: safe.internalHelpers && typeof safe.internalHelpers === 'object' ? safe.internalHelpers : {},
     inPlaceCompacting: safe.inPlaceCompacting && typeof safe.inPlaceCompacting === 'object' ? safe.inPlaceCompacting : {},
     inPlaceCompactPending: safe.inPlaceCompactPending && typeof safe.inPlaceCompactPending === 'object' ? safe.inPlaceCompactPending : {},
+    pendingCompactNotice: safe.pendingCompactNotice && typeof safe.pendingCompactNotice === 'object' ? safe.pendingCompactNotice : {},
     historyNavInjected: safe.historyNavInjected && typeof safe.historyNavInjected === 'object' ? safe.historyNavInjected : {},
     detectedLocale: typeof safe.detectedLocale === 'string' ? safe.detectedLocale : '',
     account: safe.account && typeof safe.account === 'object' ? safe.account : null,
@@ -367,6 +368,38 @@ export function clearInPlaceCompactPending(pluginDataDir, conversationId) {
   const state = loadState(pluginDataDir);
   if (Object.prototype.hasOwnProperty.call(state.inPlaceCompactPending, conversationId)) {
     delete state.inPlaceCompactPending[conversationId];
+    writeJsonAtomic(statePath(pluginDataDir), state);
+  }
+  return state;
+}
+
+export function markPendingCompactNotice(pluginDataDir, conversationId, {
+  triggerType = 'hot',
+  contextTokens = 0,
+  idleMinutes = 0,
+  nowMs = Date.now(),
+} = {}) {
+  if (!conversationId) return loadState(pluginDataDir);
+  const state = loadState(pluginDataDir);
+  state.pendingCompactNotice[conversationId] = {
+    triggerType: triggerType === 'cold' ? 'cold' : 'hot',
+    contextTokens: Math.max(0, Math.round(Number(contextTokens) || 0)),
+    idleMinutes: Math.max(0, Math.round(Number(idleMinutes) || 0)),
+    completedAt: nowMs,
+  };
+  const cutoff = nowMs - 24 * 60 * 60 * 1000;
+  for (const [id, item] of Object.entries(state.pendingCompactNotice)) {
+    if (Number(item?.completedAt || 0) < cutoff) delete state.pendingCompactNotice[id];
+  }
+  writeJsonAtomic(statePath(pluginDataDir), state);
+  return state;
+}
+
+export function clearPendingCompactNotice(pluginDataDir, conversationId) {
+  if (!conversationId) return loadState(pluginDataDir);
+  const state = loadState(pluginDataDir);
+  if (Object.prototype.hasOwnProperty.call(state.pendingCompactNotice, conversationId)) {
+    delete state.pendingCompactNotice[conversationId];
     writeJsonAtomic(statePath(pluginDataDir), state);
   }
   return state;
