@@ -3,11 +3,11 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { readChainSegments } from './chain.mjs';
 import { loadConfig } from './config.mjs';
+import { isNativeCompactSupported } from './desktop_compact.mjs';
 import {
   detectLocale,
   formatFallbackNoticeMarkdown,
   formatHistoryNavMarkdown,
-  formatInPlaceNoticeMarkdown,
   formatNoticeMarkdown,
 } from './i18n.mjs';
 import { loadState, markHistoryNavInjected, recordReminderState } from './ledger.mjs';
@@ -23,7 +23,6 @@ import { bridgeInfoPath } from './sidecar.mjs';
 import { analyzeEntries, parseTranscriptEntries, resolveEffectiveModel } from './transcript.mjs';
 
 const BRIDGE_HANDOFF_TIMEOUT_MS = 85000;
-const BRIDGE_INPLACE_TIMEOUT_MS = 6500;
 const BRIDGE_CLEANUP_TIMEOUT_MS = 2500;
 const MENTION_CONV_ID_RE = /^Conversation ID:\s*([a-zA-Z0-9._:/-]+)(?:,|\s|$)/m;
 const CHAIN_FILE_ID_RE = /chains[\\/]([a-zA-Z0-9._-]+)\.md/i;
@@ -153,6 +152,7 @@ export async function runPreInvocationHook({
   env = process.env,
   fetchImpl = globalThis.fetch,
   nowMs = Date.now(),
+  nativeCompactSupported = isNativeCompactSupported(),
 } = {}) {
   const pluginDataDir = resolvePluginDataDir(env);
   try {
@@ -214,6 +214,10 @@ export async function runPreInvocationHook({
 
     if (!decision.shouldHandoff) return {};
 
+    if (config.nativeCompact && decision.triggerType === 'hot' && nativeCompactSupported) {
+      return {};
+    }
+
     const locale = detectLocale({
       configLanguage: config.language,
       detectedLocale: state.detectedLocale,
@@ -235,57 +239,6 @@ export async function runPreInvocationHook({
         idleMinutes: decision.idleMinutes,
         nowMs,
       });
-    }
-
-    if (config.nativeCompact && decision.triggerType === 'hot') {
-      try {
-        const inPlaceRes = await fetchImpl(`http://127.0.0.1:${bridge.port}/_internal/in-place-compact`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Bridge-Token': bridge.token,
-          },
-          body: JSON.stringify({
-            conversationId,
-            transcriptPath: transcriptPath || '',
-            triggerType: decision.triggerType,
-            contextTokens: decision.contextTokens,
-            idleMinutes: decision.idleMinutes,
-            currentUserInput: lastUserInput,
-            attachmentPaths,
-            locale,
-          }),
-          signal: AbortSignal.timeout(BRIDGE_INPLACE_TIMEOUT_MS),
-        });
-        const inPlaceData = await inPlaceRes.json().catch(() => null);
-        if (inPlaceRes.ok && inPlaceData?.ok && inPlaceData?.mode === 'in_place') {
-          const finalLocale = inPlaceData.locale || locale;
-          const notice = formatInPlaceNoticeMarkdown({
-            locale: finalLocale,
-            triggerType: decision.triggerType,
-            contextTokens: decision.contextTokens,
-            idleMinutes: decision.idleMinutes,
-          });
-          return {
-            terminationBehavior: 'terminate',
-            injectSteps: [
-              {
-                systemMessage: {
-                  systemMessage: '',
-                  metadata: {
-                    user_markdown: notice,
-                  },
-                },
-              },
-            ],
-          };
-        }
-        if (inPlaceData?.reason) {
-          logHookError(pluginDataDir, `in-place compact fallback for ${conversationId}: ${inPlaceData.reason}`);
-        }
-      } catch (err) {
-        logHookError(pluginDataDir, `in-place compact error for ${conversationId}: ${err?.message || err}`);
-      }
     }
 
     const effectiveModel = resolveEffectiveModel({

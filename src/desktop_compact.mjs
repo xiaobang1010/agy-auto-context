@@ -181,6 +181,31 @@ export function launchNativeCompact({
   }
 }
 
+export async function listActiveWindowTitles({
+  platform = process.platform,
+  scriptPath = '',
+  timeoutMs = 2000,
+  spawnImpl = spawn,
+} = {}) {
+  if (!isNativeCompactSupported({ platform, scriptPath })) {
+    return { ok: false, reason: 'unsupported_platform', titles: [] };
+  }
+  const res = await runWindowsHelper({
+    action: 'titles',
+    payload: {},
+    scriptPath,
+    timeoutMs,
+    spawnImpl,
+  });
+  if (!res?.ok) {
+    return { ok: false, reason: res?.reason || 'titles_failed', titles: [] };
+  }
+  const titles = Array.isArray(res.titles)
+    ? res.titles.filter((t) => typeof t === 'string')
+    : (typeof res.titles === 'string' && res.titles ? [res.titles] : []);
+  return { ok: true, titles };
+}
+
 export function createDesktopCompactDriver({
   platform = process.platform,
   scriptPath = '',
@@ -189,6 +214,9 @@ export function createDesktopCompactDriver({
   return {
     isSupported() {
       return isNativeCompactSupported({ platform, scriptPath });
+    },
+    listActiveTitles() {
+      return listActiveWindowTitles({ platform, scriptPath, spawnImpl });
     },
     preflight(expectedTitle = '') {
       return preflightNativeCompact({ expectedTitle, platform, scriptPath, spawnImpl });

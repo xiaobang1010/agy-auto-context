@@ -110,7 +110,8 @@ export async function runPostInvocationHook({
         };
       }
       if (!res.ok || !data?.ok) {
-        logPostHook(pluginDataDir, `skipped for ${conversationId}: ${data?.reason || `HTTP ${res.status}`}`);
+        const tag = data?.queued ? 'queued' : 'skipped';
+        logPostHook(pluginDataDir, `${tag} for ${conversationId}: ${data?.reason || `HTTP ${res.status}`}`);
       }
     } catch (err) {
       logPostHook(pluginDataDir, `request failed for ${conversationId}: ${err?.message || err}`);

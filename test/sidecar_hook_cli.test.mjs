@@ -109,6 +109,8 @@ test('sidecar: enforces dual-token auth, SafeContentFrame HTML, locale sync, and
     assert.equal(html.includes('cdn.'), false);
     assert.equal(html.includes('__ANTIGRAVITY_SIDECAR_CONFIG__'), true);
     assert.equal(html.includes('__ANTIGRAVITY_SIDECAR_SEARCH__'), true);
+    assert.equal(html.includes('id="hero-card" class="card hero hidden"'), true);
+    assert.equal(html.includes('noActiveSession'), true);
     assert.equal(html.includes('visibilitychange'), true);
     assert.equal(html.includes('beforeunload'), true);
     assert.equal(html.includes('agy-auto-context'), false);
@@ -383,7 +385,7 @@ test('hook and cli: terminates on threshold, stays on repeat message, and fails 
   const failTranscript = writeSampleTranscript(appData, convFailOpen, {
     contextInput: 320000,
     cacheRead: 0,
-    tsIso: new Date(nowMs - 2 * 60000).toISOString(),
+    tsIso: new Date(nowMs - 60 * 60000).toISOString(),
   });
 
   const fallback1 = await runPreInvocationHook({
@@ -416,12 +418,12 @@ test('hook and cli: terminates on threshold, stays on repeat message, and fails 
   rmSync(root, { recursive: true, force: true });
 });
 
-test('in-place native compact: runs desktop helper when enabled, completes with ledger, and falls back when unavailable', async () => {
+test('in-place native compact: runs at turn end, queues on window switch, never intercepts hot pre-invocation', async () => {
   const root = mkdtempSync(join(tmpdir(), 'dynctx-inplace-'));
   const appData = join(root, 'appdata');
   const pluginData = join(root, 'pdata');
   const convId = '66666666-6666-6666-6666-666666666666';
-  const nowMs = Date.parse('2026-12-27T02:00:00Z');
+  const nowMs = Date.now();
   const tsIso = new Date(nowMs - 2 * 60000).toISOString();
 
   const logsDir = join(appData, 'brain', convId, '.system_generated', 'logs');
@@ -458,12 +460,18 @@ test('in-place native compact: runs desktop helper when enabled, completes with 
   saveConfig(pluginData, { nativeCompact: true, compactionModel: 'local', oldSessionAction: 'keep' });
 
   let preflightResult = { ok: true, composerEmpty: true, windowTitle: 'Live Task' };
+  let activeTitlesResult = { ok: true, titles: ['Other Conversation'] };
+  let preflightCalls = 0;
   const launchedJobs = [];
   let createdFallbackCount = 0;
 
   const mockDriver = {
     isSupported: () => true,
-    preflight: async () => preflightResult,
+    listActiveTitles: async () => activeTitlesResult,
+    preflight: async () => {
+      preflightCalls += 1;
+      return preflightResult;
+    },
     launch: (job) => {
       launchedJobs.push(job);
       return { ok: true, pid: 43210 };
@@ -472,7 +480,12 @@ test('in-place native compact: runs desktop helper when enabled, completes with 
 
   const mockLsClient = {
     async getConversation(id) {
-      return { id, metadata: { projectId: 'p1' }, annotations: { title: 'Live Task' } };
+      return {
+        id,
+        metadata: { projectId: 'p1' },
+        annotations: { title: 'Live Task' },
+        state: { runState: 'RUN_STATE_IDLE' },
+      };
     },
     async createConversation() {
       createdFallbackCount += 1;
@@ -487,11 +500,12 @@ test('in-place native compact: runs desktop helper when enabled, completes with 
     lsClient: mockLsClient,
     env,
     desktopCompact: mockDriver,
+    pendingPollIntervalMs: 35,
     registerSignals: false,
   });
 
   try {
-    const first = await runPreInvocationHook({
+    const hotPreAllowed = await runPreInvocationHook({
       stdinPayload: {
         conversationId: convId,
         rootConversationId: convId,
@@ -502,68 +516,30 @@ test('in-place native compact: runs desktop helper when enabled, completes with 
       },
       env,
       nowMs,
+      nativeCompactSupported: true,
     });
-    assert.equal(first.terminationBehavior, 'terminate');
+    assert.deepEqual(hotPreAllowed, {});
     assert.equal(createdFallbackCount, 0);
-    assert.equal(launchedJobs.length, 1);
-    assert.equal(launchedJobs[0].conversationId, convId);
-    assert.equal(launchedJobs[0].expectedTitle, 'Live Task');
-    assert.deepEqual(launchedJobs[0].attachmentPaths, ['C:/brain/conv/.user_uploaded/shot.png']);
-    assert.equal(launchedJobs[0].currentUserInput, 'Inspect this screenshot');
-    assert.ok(loadState(pluginData).inPlaceCompacting[convId] > 0);
+    assert.equal(launchedJobs.length, 0);
 
-    const duringCompact = await runPreInvocationHook({
+    saveConfig(pluginData, { nativeCompact: false, compactionModel: 'local', oldSessionAction: 'keep' });
+    const hotPreDisabledNative = await runPreInvocationHook({
       stdinPayload: {
         conversationId: convId,
         rootConversationId: convId,
         invocationNum: 0,
-        lastUserInput: 'Should not retrigger while compacting',
+        lastUserInput: 'Hot cache when native compact disabled',
         modelName: 'auto',
         transcriptPath: txPath,
       },
       env,
-      nowMs: nowMs + 2000,
+      nowMs: nowMs + 1000,
+      nativeCompactSupported: true,
     });
-    assert.deepEqual(duringCompact, {});
-
-    const completeRes = await fetch(launchedJobs[0].bridgeUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Bridge-Token': launchedJobs[0].bridgeToken,
-      },
-      body: JSON.stringify({
-        conversationId: convId,
-        ok: true,
-        reason: 'compacted',
-        triggerType: 'hot',
-        oldContextTokens: 315000,
-        idleMinutes: 2,
-        title: 'Live Task',
-        checkpointStepIndex: 3,
-      }),
-    });
-    assert.equal(completeRes.status, 200);
-    assert.equal(loadState(pluginData).inPlaceCompacting[convId], undefined);
-
-    preflightResult = { ok: false, reason: 'conversation_mismatch' };
-    const fallbackOut = await runPreInvocationHook({
-      stdinPayload: {
-        conversationId: convId,
-        rootConversationId: convId,
-        invocationNum: 0,
-        lastUserInput: 'Fallback when window mismatched',
-        modelName: 'auto',
-        transcriptPath: txPath,
-      },
-      env,
-      nowMs: nowMs + 5000,
-    });
-    assert.equal(fallbackOut.terminationBehavior, 'terminate');
+    assert.equal(hotPreDisabledNative.terminationBehavior, 'terminate');
     assert.equal(createdFallbackCount, 1);
-    assert.equal(launchedJobs.length, 1);
 
-    preflightResult = { ok: true, composerEmpty: true, windowTitle: 'Cold Task' };
+    saveConfig(pluginData, { nativeCompact: true, compactionModel: 'same', oldSessionAction: 'keep' });
     const coldConvId = '88888888-8888-8888-8888-888888888888';
     const coldTxPath = writeSampleTranscript(appData, coldConvId, {
       contextInput: 20000,
@@ -577,7 +553,6 @@ test('in-place native compact: runs desktop helper when enabled, completes with 
       coldCreatedPayloads.push(payload);
       return origCreate(payload);
     };
-    saveConfig(pluginData, { nativeCompact: true, compactionModel: 'same', oldSessionAction: 'keep' });
 
     const coldOut = await runPreInvocationHook({
       stdinPayload: {
@@ -590,41 +565,15 @@ test('in-place native compact: runs desktop helper when enabled, completes with 
       },
       env,
       nowMs,
+      nativeCompactSupported: true,
     });
     assert.equal(coldOut.terminationBehavior, 'terminate');
     assert.equal(createdFallbackCount, 2);
-    assert.equal(launchedJobs.length, 1);
+    assert.equal(launchedJobs.length, 0);
     assert.equal(coldCreatedPayloads.length, 1);
     assert.ok(coldCreatedPayloads[0].prompt.includes('@[conversation:'));
     assert.ok(coldCreatedPayloads[0].prompt.includes('transcript.jsonl'));
     assert.equal(coldCreatedPayloads[0].prompt.includes('handoffs'), false);
-
-    const stopConvId = '99999999-1111-2222-3333-444444444444';
-    const stopTxPath = writeSampleTranscript(appData, stopConvId, {
-      contextInput: 10000,
-      cacheRead: 310000,
-      tsIso: new Date(nowMs - 30000).toISOString(),
-      model: 'gemini-4-neon-high',
-    });
-    preflightResult = { ok: true, composerEmpty: true, windowTitle: 'Live Task' };
-    const stopOut = await runStopHook({
-      stdinPayload: {
-        conversationId: stopConvId,
-        rootConversationId: stopConvId,
-        terminationReason: 'NO_TOOL_CALL',
-        fullyIdle: true,
-        transcriptPath: stopTxPath,
-      },
-      env,
-      nowMs,
-    });
-    assert.deepEqual(stopOut, {});
-    assert.equal(launchedJobs.length, 2);
-    assert.equal(launchedJobs[1].conversationId, stopConvId);
-    assert.equal(launchedJobs[1].origin, 'stop');
-    assert.equal(launchedJobs[1].currentUserInput, '');
-    assert.deepEqual(launchedJobs[1].attachmentPaths, []);
-    assert.ok(loadState(pluginData).inPlaceCompacting[stopConvId] > 0);
 
     const postConvId = '77777777-1111-2222-3333-444444444444';
     const postTxPath = writeSampleTranscript(appData, postConvId, {
@@ -633,19 +582,6 @@ test('in-place native compact: runs desktop helper when enabled, completes with 
       tsIso: new Date(nowMs - 15000).toISOString(),
       model: 'gemini-4-neon-high',
     });
-    preflightResult = { ok: true, composerEmpty: false, windowTitle: 'Live Task' };
-    const postSkippedDirty = await runPostInvocationHook({
-      stdinPayload: {
-        conversationId: postConvId,
-        rootConversationId: postConvId,
-        transcriptPath: postTxPath,
-      },
-      env,
-      nowMs,
-    });
-    assert.deepEqual(postSkippedDirty, {});
-    assert.equal(launchedJobs.length, 2);
-
     preflightResult = { ok: true, composerEmpty: true, windowTitle: 'Live Task' };
     const postOut = await runPostInvocationHook({
       stdinPayload: {
@@ -659,11 +595,12 @@ test('in-place native compact: runs desktop helper when enabled, completes with 
     assert.equal(postOut.injectSteps?.length, 1);
     assert.equal(postOut.injectSteps[0].systemMessage.systemMessage, '');
     assert.ok(postOut.injectSteps[0].systemMessage.metadata.user_markdown.includes('/compact'));
-    assert.equal(launchedJobs.length, 3);
-    assert.equal(launchedJobs[2].conversationId, postConvId);
-    assert.equal(launchedJobs[2].origin, 'post_invocation');
-    assert.equal(launchedJobs[2].currentUserInput, '');
-    assert.deepEqual(launchedJobs[2].attachmentPaths, []);
+    assert.equal(launchedJobs.length, 1);
+    assert.equal(launchedJobs[0].conversationId, postConvId);
+    assert.equal(launchedJobs[0].origin, 'post_invocation');
+    assert.equal(launchedJobs[0].currentUserInput, '');
+    assert.deepEqual(launchedJobs[0].attachmentPaths, []);
+    assert.ok(loadState(pluginData).inPlaceCompacting[postConvId] > 0);
 
     const stopAfterPost = await runStopHook({
       stdinPayload: {
@@ -677,12 +614,134 @@ test('in-place native compact: runs desktop helper when enabled, completes with 
       nowMs: nowMs + 500,
     });
     assert.deepEqual(stopAfterPost, {});
+    assert.equal(launchedJobs.length, 1);
+
+    const completeRes = await fetch(launchedJobs[0].bridgeUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Bridge-Token': launchedJobs[0].bridgeToken,
+      },
+      body: JSON.stringify({
+        conversationId: postConvId,
+        ok: true,
+        reason: 'compacted',
+        triggerType: 'hot',
+        oldContextTokens: 327000,
+        idleMinutes: 1,
+        title: 'Live Task',
+        checkpointStepIndex: 3,
+      }),
+    });
+    assert.equal(completeRes.status, 200);
+    assert.equal(loadState(pluginData).inPlaceCompacting[postConvId], undefined);
+
+    const queuedConvId = '99999999-1111-2222-3333-444444444444';
+    const queuedTxPath = writeSampleTranscript(appData, queuedConvId, {
+      contextInput: 10000,
+      cacheRead: 310000,
+      tsIso: new Date(Date.now() - 10000).toISOString(),
+      model: 'gemini-4-neon-high',
+    });
+    preflightResult = { ok: false, reason: 'conversation_mismatch', windowTitle: 'Other Conversation' };
+    activeTitlesResult = { ok: true, titles: ['Other Conversation'] };
+    const postMismatch = await runPostInvocationHook({
+      stdinPayload: {
+        conversationId: queuedConvId,
+        rootConversationId: queuedConvId,
+        transcriptPath: queuedTxPath,
+      },
+      env,
+      nowMs: Date.now(),
+    });
+    assert.deepEqual(postMismatch, {});
+    assert.equal(launchedJobs.length, 1);
+
+    const preflightBeforeWait = preflightCalls;
+    await new Promise((r) => setTimeout(r, 90));
+    assert.equal(preflightCalls, preflightBeforeWait);
+    assert.equal(launchedJobs.length, 1);
+
+    activeTitlesResult = { ok: true, titles: ['Live Task'] };
+    preflightResult = { ok: true, composerEmpty: true, windowTitle: 'Live Task' };
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(launchedJobs.length, 2);
+    assert.equal(launchedJobs[1].conversationId, queuedConvId);
+    assert.equal(launchedJobs[1].origin, 'pending_turn_end');
+    assert.equal(launchedJobs[1].currentUserInput, '');
+
+    const cancelledConvId = '55555555-1111-2222-3333-444444444444';
+    const cancelledTxPath = writeSampleTranscript(appData, cancelledConvId, {
+      contextInput: 10000,
+      cacheRead: 315000,
+      tsIso: new Date(Date.now() - 10000).toISOString(),
+      model: 'gemini-4-neon-high',
+    });
+    activeTitlesResult = { ok: true, titles: ['Other Conversation'] };
+    preflightResult = { ok: true, composerEmpty: false, windowTitle: 'Live Task' };
+    const postDirty = await runPostInvocationHook({
+      stdinPayload: {
+        conversationId: cancelledConvId,
+        rootConversationId: cancelledConvId,
+        transcriptPath: cancelledTxPath,
+      },
+      env,
+      nowMs: Date.now(),
+    });
+    assert.deepEqual(postDirty, {});
+    assert.equal(launchedJobs.length, 2);
+
+    writeFileSync(
+      cancelledTxPath,
+      `${readFileSync(cancelledTxPath, 'utf-8')}${JSON.stringify({
+        step_index: 2,
+        type: 'USER_INPUT',
+        created_at: new Date().toISOString(),
+        content: '<USER_REQUEST>\nUser sent new message\n</USER_REQUEST>',
+      })}\n`,
+      'utf-8',
+    );
+    activeTitlesResult = { ok: true, titles: ['Live Task'] };
+    preflightResult = { ok: true, composerEmpty: true, windowTitle: 'Live Task' };
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(launchedJobs.length, 2);
+
+    const stateConvId = '44444444-1111-2222-3333-444444444444';
+    const stateTxPath = writeSampleTranscript(appData, stateConvId, {
+      contextInput: 10000,
+      cacheRead: 320000,
+      tsIso: new Date(Date.now() - 10000).toISOString(),
+      model: 'gemini-4-neon-high',
+    });
+    activeTitlesResult = { ok: true, titles: ['Other Conversation'] };
+    preflightResult = { ok: false, reason: 'conversation_mismatch', windowTitle: 'Other Conversation' };
+    await runStopHook({
+      stdinPayload: {
+        conversationId: stateConvId,
+        rootConversationId: stateConvId,
+        terminationReason: 'NO_TOOL_CALL',
+        fullyIdle: true,
+        transcriptPath: stateTxPath,
+      },
+      env,
+      nowMs: Date.now(),
+    });
+    assert.equal(launchedJobs.length, 2);
+
+    preflightResult = { ok: true, composerEmpty: true, windowTitle: 'Live Task' };
+    const stateSwitchRes = await fetch(`http://127.0.0.1:${handle.port}/api/state?conversationId=${stateConvId}`, {
+      headers: { 'X-Sidecar-Token': 'ui-inplace-tok' },
+    });
+    assert.equal(stateSwitchRes.status, 200);
+    await new Promise((r) => setTimeout(r, 80));
     assert.equal(launchedJobs.length, 3);
+    assert.equal(launchedJobs[2].conversationId, stateConvId);
+    assert.equal(launchedJobs[2].origin, 'pending_turn_end');
 
     let capturedSpawnOpts = null;
     let exitedCode = null;
     const launchRes = launchNativeCompact({
-      job: { conversationId: stopConvId },
+      job: { conversationId: queuedConvId },
       platform: 'win32',
       scriptPath: txPath,
       spawnImpl: (_cmd, _args, opts) => {

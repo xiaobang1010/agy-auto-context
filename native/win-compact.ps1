@@ -1,6 +1,6 @@
 ﻿param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet('preflight', 'compact')]
+  [ValidateSet('preflight', 'compact', 'titles')]
   [string]$Action
 )
 
@@ -226,10 +226,37 @@ function Test-TitleMatch {
     $cand = Normalize-TitleText $candRaw
     if ([string]::IsNullOrEmpty($cand)) { continue }
     if ($cand -eq $exp) { return $true }
-    if ($cand.Length -ge 6 -and ($exp.StartsWith($cand) -or $cand.StartsWith($exp))) { return $true }
-    if ($cand.Length -ge 8 -and ($exp.Contains($cand) -or $cand.Contains($exp))) { return $true }
+    if ($cand.Length -ge 4 -and ($exp.StartsWith($cand) -or $cand.StartsWith($exp))) { return $true }
+    if ($cand.Length -ge 6 -and ($exp.Contains($cand) -or $cand.Contains($exp))) { return $true }
   }
   return $false
+}
+
+function Get-AntigravityWindowTitles {
+  $procs = @{}
+  Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match '^Antigravity$' } | ForEach-Object {
+    $procs[[uint32]$_.Id] = $_.ProcessName
+  }
+  if ($procs.Count -eq 0) {
+    return @{ ok = $false; reason = 'antigravity_not_running'; titles = @() }
+  }
+  $titles = New-Object System.Collections.ArrayList
+  [NativeDesktop]::EnumWindows({
+    param($h, $l)
+    $pidOut = [uint32]0
+    [NativeDesktop]::GetWindowThreadProcessId($h, [ref]$pidOut) | Out-Null
+    if (-not $procs.ContainsKey($pidOut)) { return $true }
+    if (-not [NativeDesktop]::IsWindowVisible($h)) { return $true }
+    if ([NativeDesktop]::IsIconic($h)) { return $true }
+    $cls = New-Object System.Text.StringBuilder 256
+    [NativeDesktop]::GetClassName($h, $cls, 256) | Out-Null
+    if ($cls.ToString() -ne 'Chrome_WidgetWin_1') { return $true }
+    $txt = New-Object System.Text.StringBuilder 512
+    [NativeDesktop]::GetWindowText($h, $txt, 512) | Out-Null
+    $null = $titles.Add($txt.ToString())
+    return $true
+  }, [IntPtr]::Zero) | Out-Null
+  return @{ ok = $true; titles = @($titles) }
 }
 
 function Get-ComposerText {
@@ -515,6 +542,17 @@ function Notify-Complete {
 $stdinText = [Console]::In.ReadToEnd()
 $payload = if ([string]::IsNullOrWhiteSpace($stdinText)) { @{} } else { $stdinText | ConvertFrom-Json }
 
+if ($Action -eq 'titles') {
+  $res = Get-AntigravityWindowTitles
+  $out = @{
+    ok = [bool]$res.ok
+    reason = if ($res.reason) { [string]$res.reason } else { '' }
+    titles = @($res.titles)
+  }
+  [Console]::Out.WriteLine(($out | ConvertTo-Json -Compress))
+  exit 0
+}
+
 if ($Action -eq 'preflight') {
   $expectedTitle = if ($payload.expectedTitle) { [string]$payload.expectedTitle } else { '' }
   $res = Find-AntigravityTarget -ExpectedTitle $expectedTitle
@@ -642,7 +680,12 @@ try {
   Start-Sleep -Milliseconds 400
   $target2 = Find-AntigravityTarget -ExpectedTitle $expectedTitle
   if (-not $target2.ok) {
-    Write-Log -LogPath $logPath -Message "resend skipped: $($target2.reason)"
+    $detail2 = if ($target2.reason -eq 'conversation_mismatch') {
+      "conversation_mismatch (expected=`"$expectedTitle`", label=`"$($target2.conversationLabel)`", win=`"$($target2.windowTitle)`")"
+    } else {
+      $target2.reason
+    }
+    Write-Log -LogPath $logPath -Message "resend skipped: $detail2"
     exit 0
   }
   if (-not $target2.composerEmpty) {

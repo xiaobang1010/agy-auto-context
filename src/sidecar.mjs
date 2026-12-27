@@ -48,6 +48,33 @@ import { renderAuxPaneHtml } from './ui.mjs';
 const BIND_HOST = '127.0.0.1';
 const MAX_CONFIG_BODY_BYTES = 16 * 1024;
 const MAX_HANDOFF_BODY_BYTES = 256 * 1024;
+const PENDING_COMPACT_TTL_MS = 30 * 60 * 1000;
+const DEFAULT_PENDING_POLL_MS = 4000;
+const QUEUEABLE_PREFLIGHT_REASONS = new Set(['conversation_mismatch', 'window_minimized', 'composer_not_empty']);
+
+function normalizeWindowTitle(text) {
+  return String(text || '')
+    .trim()
+    .replace(/^[^:：]{1,32}[:：]\s*/, '')
+    .replace(/\.{2,}$|…+$/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function titleMatchesAnyWindow(expectedTitle, titles) {
+  const exp = normalizeWindowTitle(expectedTitle);
+  if (!exp) return true;
+  if (!Array.isArray(titles) || titles.length === 0) return false;
+  for (const raw of titles) {
+    const cand = normalizeWindowTitle(raw);
+    if (!cand) return true;
+    if (cand === exp) return true;
+    if (cand.length >= 4 && (exp.startsWith(cand) || cand.startsWith(exp))) return true;
+    if (cand.length >= 6 && (exp.includes(cand) || cand.includes(exp))) return true;
+  }
+  return false;
+}
 
 export function bridgeInfoPath(pluginDataDir) {
   return join(pluginDataDir, 'bridge.json');
@@ -447,8 +474,152 @@ export function createSidecarServer({
   readMetricsFn = null,
   compactorOptions = {},
   desktopCompact = createDesktopCompactDriver(),
+  pendingPollIntervalMs = DEFAULT_PENDING_POLL_MS,
 } = {}) {
   const cleanupInFlight = new Set();
+  const pendingTurnEndCompacts = new Map();
+  let pendingWatchTimer = null;
+  let pendingFlushInFlight = false;
+
+  function stopPendingWatch() {
+    if (pendingWatchTimer) {
+      clearInterval(pendingWatchTimer);
+      pendingWatchTimer = null;
+    }
+  }
+
+  function ensurePendingWatch() {
+    if (pendingWatchTimer || pendingTurnEndCompacts.size === 0 || pendingPollIntervalMs <= 0) return;
+    pendingWatchTimer = setInterval(() => {
+      tryFlushPendingCompacts('').catch(() => {});
+    }, pendingPollIntervalMs);
+    if (typeof pendingWatchTimer.unref === 'function') {
+      pendingWatchTimer.unref();
+    }
+  }
+
+  function queuePendingTurnEndCompact(entry) {
+    if (!entry?.conversationId) return;
+    pendingTurnEndCompacts.set(entry.conversationId, entry);
+    ensurePendingWatch();
+  }
+
+  async function tryFlushPendingCompacts(targetConvId = '') {
+    if (pendingFlushInFlight || pendingTurnEndCompacts.size === 0) return;
+    pendingFlushInFlight = true;
+    try {
+      const now = Date.now();
+      for (const [id, item] of pendingTurnEndCompacts.entries()) {
+        if ((now - item.queuedAt) > PENDING_COMPACT_TTL_MS) {
+          pendingTurnEndCompacts.delete(id);
+        }
+      }
+      if (pendingTurnEndCompacts.size === 0) return;
+
+      const config = loadConfig(pluginDataDir);
+      if (!config.enabled || !config.nativeCompact || !desktopCompact?.isSupported?.()) {
+        pendingTurnEndCompacts.clear();
+        return;
+      }
+
+      const candidates = targetConvId
+        ? (pendingTurnEndCompacts.has(targetConvId) ? [pendingTurnEndCompacts.get(targetConvId)] : [])
+        : Array.from(pendingTurnEndCompacts.values());
+      if (candidates.length === 0) return;
+
+      let titleRes = null;
+      if (!targetConvId && typeof desktopCompact.listActiveTitles === 'function') {
+        try {
+          titleRes = await desktopCompact.listActiveTitles();
+        } catch {
+          titleRes = null;
+        }
+        if (titleRes && !titleRes.ok) return;
+      }
+
+      const state = loadState(pluginDataDir);
+      const hotLimitTokens = Number(config.hotMaxContextK) * 1000;
+      const addr = server.address();
+      const boundPort = typeof addr === 'object' && addr ? addr.port : 0;
+
+      for (const item of candidates) {
+        if (titleRes?.ok && !titleMatchesAnyWindow(item.expectedTitle, titleRes.titles)) {
+          continue;
+        }
+
+        const compactingAt = Number(state.inPlaceCompacting?.[item.conversationId]) || 0;
+        if (compactingAt > 0 && (now - compactingAt) < 180000) {
+          continue;
+        }
+
+        const safeTxPath = resolveSafeTranscriptPath({
+          conversationId: item.conversationId,
+          explicitPath: item.transcriptPath || '',
+          env,
+        });
+        const entries = safeTxPath ? parseTranscriptEntries(safeTxPath) : [];
+        const metrics = entries.length > 0 ? analyzeEntries(entries, { nowMs: now }) : null;
+        if (!metrics || metrics.hasFreshCheckpoint || entries.length > item.baselineEntries) {
+          pendingTurnEndCompacts.delete(item.conversationId);
+          continue;
+        }
+        if (metrics.idleMinutes >= Number(config.coldIdleMinutes) || metrics.contextTokens < hotLimitTokens) {
+          pendingTurnEndCompacts.delete(item.conversationId);
+          continue;
+        }
+
+        let conv = null;
+        try {
+          conv = await lsClient.getConversation(item.conversationId);
+        } catch {}
+        if (conv?.state?.runState && conv.state.runState !== 'RUN_STATE_IDLE') {
+          continue;
+        }
+        const expectedTitle = deriveRawTitle(conv) || item.expectedTitle;
+
+        const pre = await desktopCompact.preflight(expectedTitle);
+        if (!pre?.ok || pre.composerEmpty === false) {
+          continue;
+        }
+
+        pendingTurnEndCompacts.delete(item.conversationId);
+        markInPlaceCompacting(pluginDataDir, item.conversationId);
+        const launched = desktopCompact.launch({
+          conversationId: item.conversationId,
+          expectedTitle,
+          transcriptPath: safeTxPath || '',
+          lsAddress: env.ANTIGRAVITY_LS_ADDRESS || '',
+          csrfToken: env.ANTIGRAVITY_CSRF_TOKEN || '',
+          currentUserInput: '',
+          attachmentPaths: [],
+          baselineCheckpointCount: metrics.checkpointCount,
+          triggerType: 'hot',
+          origin: 'pending_turn_end',
+          contextTokens: metrics.contextTokens,
+          idleMinutes: metrics.idleMinutes,
+          logPath: join(pluginDataDir, 'desktop-compact.log'),
+          bridgeUrl: boundPort > 0 ? `http://${BIND_HOST}:${boundPort}/_internal/in-place-compact-complete` : '',
+          bridgeToken,
+        }, {
+          onExit: () => {
+            clearInPlaceCompacting(pluginDataDir, item.conversationId);
+          },
+        });
+
+        if (!launched?.ok) {
+          clearInPlaceCompacting(pluginDataDir, item.conversationId);
+          pendingTurnEndCompacts.set(item.conversationId, { ...item, expectedTitle });
+          continue;
+        }
+        break;
+      }
+    } finally {
+      pendingFlushInFlight = false;
+      if (pendingTurnEndCompacts.size === 0) {
+        stopPendingWatch();
+      }
+    }
+  }
 
   function triggerDeferredCleanup(convId) {
     if (!convId || cleanupInFlight.has(convId)) return;
@@ -503,6 +674,9 @@ export function createSidecarServer({
 
       if (convId) {
         triggerDeferredCleanup(convId);
+        if (pendingTurnEndCompacts.has(convId)) {
+          tryFlushPendingCompacts(convId).catch(() => {});
+        }
       }
 
       const config = loadConfig(pluginDataDir);
@@ -558,6 +732,7 @@ export function createSidecarServer({
         chainSummary,
         nativeCompactSupported: Boolean(desktopCompact?.isSupported?.()),
         inPlaceCompacting,
+        pendingCompact: Boolean(convId && pendingTurnEndCompacts.has(convId)),
       });
       return;
     }
@@ -734,30 +909,56 @@ export function createSidecarServer({
           : 'pre_invocation';
         const isTurnEnd = origin === 'stop' || origin === 'post_invocation';
 
-        const pre = await desktopCompact.preflight(expectedTitle);
-        if (!pre?.ok) {
-          const detail = pre?.reason === 'conversation_mismatch'
-            ? `conversation_mismatch (expected="${expectedTitle}", label="${pre?.conversationLabel || ''}", win="${pre?.windowTitle || ''}")`
-            : (pre?.reason || 'preflight_failed');
-          sendJson(res, 200, { ok: false, fallback: true, reason: detail });
-          return;
-        }
-        if (isTurnEnd && pre.composerEmpty === false) {
-          sendJson(res, 200, { ok: false, fallback: true, reason: 'composer_not_empty' });
-          return;
-        }
-
         const safeTxPath = resolveSafeTranscriptPath({
           conversationId,
           explicitPath: typeof body.transcriptPath === 'string' ? body.transcriptPath : '',
           env,
         });
-        const baselineCheckpointCount = safeTxPath
-          ? analyzeEntries(parseTranscriptEntries(safeTxPath)).checkpointCount
+        const txEntries = safeTxPath ? parseTranscriptEntries(safeTxPath) : [];
+        const baselineCheckpointCount = txEntries.length > 0
+          ? analyzeEntries(txEntries).checkpointCount
           : 0;
+
+        const pre = await desktopCompact.preflight(expectedTitle);
+        if (!pre?.ok) {
+          const detail = pre?.reason === 'conversation_mismatch'
+            ? `conversation_mismatch (expected="${expectedTitle}", label="${pre?.conversationLabel || ''}", win="${pre?.windowTitle || ''}")`
+            : (pre?.reason || 'preflight_failed');
+          const queued = Boolean(isTurnEnd && QUEUEABLE_PREFLIGHT_REASONS.has(pre?.reason || ''));
+          if (queued) {
+            queuePendingTurnEndCompact({
+              conversationId,
+              expectedTitle,
+              transcriptPath: safeTxPath || '',
+              contextTokens: Number(body.contextTokens) || 0,
+              idleMinutes: Number(body.idleMinutes) || 0,
+              locale: resolvedLocale,
+              baselineEntries: txEntries.length,
+              queuedAt: Date.now(),
+            });
+          }
+          sendJson(res, 200, { ok: false, fallback: true, queued, reason: detail });
+          return;
+        }
+        if (isTurnEnd && pre.composerEmpty === false) {
+          queuePendingTurnEndCompact({
+            conversationId,
+            expectedTitle,
+            transcriptPath: safeTxPath || '',
+            contextTokens: Number(body.contextTokens) || 0,
+            idleMinutes: Number(body.idleMinutes) || 0,
+            locale: resolvedLocale,
+            baselineEntries: txEntries.length,
+            queuedAt: Date.now(),
+          });
+          sendJson(res, 200, { ok: false, fallback: true, queued: true, reason: 'composer_not_empty' });
+          return;
+        }
+
         const addr = server.address();
         const boundPort = typeof addr === 'object' && addr ? addr.port : 0;
 
+        pendingTurnEndCompacts.delete(conversationId);
         markInPlaceCompacting(pluginDataDir, conversationId);
         const launched = desktopCompact.launch({
           conversationId,
@@ -782,11 +983,13 @@ export function createSidecarServer({
         }, {
           onExit: () => {
             clearInPlaceCompacting(pluginDataDir, conversationId);
+        pendingTurnEndCompacts.delete(conversationId);
           },
         });
 
         if (!launched?.ok) {
           clearInPlaceCompacting(pluginDataDir, conversationId);
+        pendingTurnEndCompacts.delete(conversationId);
           sendJson(res, 200, { ok: false, fallback: true, reason: launched?.reason || 'launch_failed' });
           return;
         }
@@ -817,6 +1020,7 @@ export function createSidecarServer({
           return;
         }
         clearInPlaceCompacting(pluginDataDir, conversationId);
+        pendingTurnEndCompacts.delete(conversationId);
         if (body.ok === true) {
           const title = typeof body.title === 'string' ? body.title : '';
           const cpStepIndex = Number.isFinite(Number(body.checkpointStepIndex)) ? Number(body.checkpointStepIndex) : 0;
@@ -889,6 +1093,8 @@ export function createSidecarServer({
     sendJson(res, 404, { error: 'not found' });
   });
 
+  server.on('close', stopPendingWatch);
+
   return { server, bridgeToken };
 }
 
@@ -901,6 +1107,7 @@ export function startSidecar({
   readMetricsFn = null,
   compactorOptions = {},
   desktopCompact = createDesktopCompactDriver(),
+  pendingPollIntervalMs = DEFAULT_PENDING_POLL_MS,
   registerSignals = true,
 } = {}) {
   const { server, bridgeToken } = createSidecarServer({
@@ -911,6 +1118,7 @@ export function startSidecar({
     readMetricsFn,
     compactorOptions,
     desktopCompact,
+    pendingPollIntervalMs,
   });
 
   const infoFile = bridgeInfoPath(pluginDataDir);

@@ -421,11 +421,11 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
 <div class="wrap">
   <div class="header">
     <div id="title" class="title">${initialMsg.productName}</div>
-    <span class="badge"><span id="status-dot" class="dot"></span><span id="status-text">${initialMsg.statusHot}</span></span>
+    <span class="badge"><span id="status-dot" class="dot" style="background:var(--muted-foreground)"></span><span id="status-text">${initialMsg.noActiveSession}</span></span>
   </div>
 
   <div id="main-view" style="display:flex;flex-direction:column;gap:14px;">
-  <div class="card hero">
+  <div id="hero-card" class="card hero hidden">
     <div class="ring-box">
       <svg class="ring-svg" viewBox="0 0 120 120" width="124" height="124" aria-hidden="true">
         <circle class="ring-track" cx="60" cy="60" r="48"></circle>
@@ -684,7 +684,12 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
       txt.textContent = latestMsg.statusPaused;
       return;
     }
-    if (cur && cur.hasSession && (cur.idleMinutes || 0) >= cfg.coldIdleMinutes) {
+    if (!cur || !cur.hasSession) {
+      dot.style.background = 'var(--muted-foreground)';
+      txt.textContent = latestMsg.noActiveSession;
+      return;
+    }
+    if ((cur.idleMinutes || 0) >= cfg.coldIdleMinutes) {
       dot.style.background = 'var(--warning)';
       txt.textContent = latestMsg.statusCold;
       return;
@@ -737,6 +742,7 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     let pct = 0;
 
     if (cur && cur.hasSession) {
+      $('hero-card').classList.remove('hidden');
       pct = Math.min(100, Math.round(((cur.contextTokens || 0) / maxTokens) * 100));
       const offset = RING_CIRCUMFERENCE * (1 - pct / 100);
       arc.style.strokeDashoffset = offset.toFixed(2);
@@ -748,6 +754,7 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
         : '--';
       $('val-idle').textContent = Math.round(cur.idleMinutes || 0) + latestMsg.unitMinShort + ' / ' + cfg.coldIdleMinutes + latestMsg.unitMinShort;
     } else {
+      $('hero-card').classList.add('hidden');
       arc.style.strokeDashoffset = RING_CIRCUMFERENCE.toFixed(2);
       arc.style.stroke = 'var(--primary)';
       $('ring-pct').textContent = '0%';
