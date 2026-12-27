@@ -81,6 +81,7 @@ function maybeBuildHistoryNavOutput({ pluginDataDir, conversationId, invocationN
     locale,
     segments,
     chainMarkdownPath: chainMd,
+    oldSessionAction: pendingAction || config.oldSessionAction,
   });
   if (!markdown) return null;
   markHistoryNavInjected(pluginDataDir, conversationId, nowMs);
@@ -343,6 +344,7 @@ export async function runPreInvocationHook({
       idleMinutes: decision.idleMinutes,
       newTitle: response.newTitle,
       newConversationId: response.newConversationId,
+      oldSessionAction: config.oldSessionAction,
     });
 
     return {

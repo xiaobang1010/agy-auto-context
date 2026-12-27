@@ -30,9 +30,9 @@ const BASE_EN = Object.freeze({
   optModelFlashLite: 'Flash Lite',
   optModelLocal: 'Local (0-token)',
   oldSessionAction: 'Previous session',
-  oldSessionActionDesc: 'How to handle the old conversation after switching',
+  oldSessionActionDesc: 'How to handle the old session (archived by default; reopen anytime from the top of the new chat)',
   optOldDelete: 'Stitch & delete',
-  optOldArchive: 'Auto archive',
+  optOldArchive: 'Auto archive (Default)',
   optOldKeep: 'Keep',
   statusHot: 'Hot cache',
   statusNearLimit: 'Near limit',
@@ -52,6 +52,14 @@ const BASE_EN = Object.freeze({
   noActiveSession: 'No active conversation',
   invalidRange: 'Min trigger cannot exceed context limit',
   historyNavPrefix: 'Prior segments:',
+  historyNavHeaderArchive: '{product} · Continued from earlier session (archived to keep sidebar clean; nothing is lost)',
+  historyNavHeaderKeep: '{product} · Continued from earlier session (previous session remains in sidebar)',
+  historyNavHeaderDelete: '{product} · Continued from earlier session (full history saved locally)',
+  historyOpenPanelLink: 'Full stitched history',
+  historyOpenDocLink: 'Full-width doc',
+  noticeHintArchive: 'This conversation will be auto-archived (not deleted). Reopen it or open the full stitched history anytime from the top of the new conversation.',
+  noticeHintKeep: 'This conversation stays in your sidebar, and you can also jump back or open the full stitched history from the top of the new conversation.',
+  noticeHintDelete: 'Full history is backed up locally; open the stitched history viewer anytime from the top of the new conversation.',
   historySegmentLabel: 'Part {num}',
   historyFileLink: 'View stitched history',
   historyCardTitle: 'Stitched history',
@@ -99,9 +107,9 @@ const RAW_MESSAGES = {
     optModelFlashLite: 'Flash Lite',
     optModelLocal: '本地规则（0 Token）',
     oldSessionAction: '旧会话处理',
-    oldSessionActionDesc: '切到新会话后对原会话窗口的处理方式',
+    oldSessionActionDesc: '切到新会话后对原会话的处理（默认自动归档不丢失，新会话顶部可一键回看）',
     optOldDelete: '本地拼接并删旧壳',
-    optOldArchive: '自动归档',
+    optOldArchive: '自动归档（推荐）',
     optOldKeep: '保留不处理',
     statusHot: '热缓存健康',
     statusNearLimit: '临近上限',
@@ -120,7 +128,15 @@ const RAW_MESSAGES = {
     fallbackNotice: '{product} · {reason}，当前环境暂不支持自动续接，建议新建会话继续。',
     noActiveSession: '暂无活跃会话',
     invalidRange: '最小触发不能高于上下文上限',
-    historyNavPrefix: '历史分段：',
+    historyNavPrefix: '原会话直达：',
+    historyNavHeaderArchive: '{product} · 已接续前序会话（原会话已自动归档保留，不占侧边栏）',
+    historyNavHeaderKeep: '{product} · 已接续前序会话（原会话保留在左侧栏）',
+    historyNavHeaderDelete: '{product} · 已接续前序会话（原会话完整记录已备份至本地）',
+    historyOpenPanelLink: '打开完整拼接历史',
+    historyOpenDocLink: '大屏完整文档',
+    noticeHintArchive: '原会话将自动归档保留（不会丢失），进入新会话后可在顶部一键跳回原会话，或直接打开完整拼接历史。',
+    noticeHintKeep: '原会话保留在左侧栏，进入新会话后也可从顶部一键跳回或打开完整拼接历史。',
+    noticeHintDelete: '原会话完整记录已备份至本地，进入新会话后可在顶部一键打开完整拼接历史。',
     historySegmentLabel: '第 {num} 段',
     historyFileLink: '查看本地完整历史',
     historyCardTitle: '完整拼接历史',
@@ -165,9 +181,9 @@ const RAW_MESSAGES = {
     optModelFlashLite: 'Flash Lite',
     optModelLocal: '本機規則（0 Token）',
     oldSessionAction: '舊對話處理',
-    oldSessionActionDesc: '切到新對話後對原對話視窗的處理方式',
+    oldSessionActionDesc: '切到新對話後對原對話的處理（預設自動封存不遺失，新對話頂部可一鍵回看）',
     optOldDelete: '本機拼接並刪舊殼',
-    optOldArchive: '自動封存',
+    optOldArchive: '自動封存（推薦）',
     optOldKeep: '保留不處理',
     statusHot: '熱快取正常',
     statusNearLimit: '接近上限',
@@ -186,7 +202,15 @@ const RAW_MESSAGES = {
     fallbackNotice: '{product} · {reason}，目前環境暫不支援自動續接，建議開啟新對話繼續。',
     noActiveSession: '尚無進行中的對話',
     invalidRange: '最小觸發不可高於上下文上限',
-    historyNavPrefix: '歷史分段：',
+    historyNavPrefix: '原對話直達：',
+    historyNavHeaderArchive: '{product} · 已接續前序對話（原對話已自動封存保留，不佔側邊欄）',
+    historyNavHeaderKeep: '{product} · 已接續前序對話（原對話保留在左側欄）',
+    historyNavHeaderDelete: '{product} · 已接續前序對話（原對話完整紀錄已備份至本機）',
+    historyOpenPanelLink: '開啟完整拼接歷史',
+    historyOpenDocLink: '大螢幕完整文件',
+    noticeHintArchive: '原對話將自動封存保留（不會遺失），進入新對話後可在頂部一鍵跳回原對話，或直接開啟完整拼接歷史。',
+    noticeHintKeep: '原對話保留在左側欄，進入新對話後也可從頂部一鍵跳回或開啟完整拼接歷史。',
+    noticeHintDelete: '原對話完整紀錄已備份至本機，進入新對話後可在頂部一鍵開啟完整拼接歷史。',
     historySegmentLabel: '第 {num} 段',
     historyFileLink: '查看本機完整歷史',
     historyCardTitle: '完整拼接歷史',
@@ -1189,12 +1213,18 @@ export function formatReason({ locale, triggerType, contextTokens, idleMinutes }
   return formatTemplate(msg.reasonHot, { ctx: formatTokensK(contextTokens) });
 }
 
-export function formatNoticeMarkdown({ locale, triggerType, contextTokens, idleMinutes, newTitle, newConversationId }) {
+export function formatNoticeMarkdown({ locale, triggerType, contextTokens, idleMinutes, newTitle, newConversationId, oldSessionAction = '' }) {
   const msg = getMessages(locale);
   const reason = formatReason({ locale, triggerType, contextTokens, idleMinutes });
   const line1 = formatTemplate(msg.noticeLine1, { product: msg.productName, reason });
   const titleText = escapeMarkdownLinkText(newTitle || msg.untitledSession);
   const line2 = `### [**${titleText} →**](conversation://${newConversationId})`;
+  const hintKey = oldSessionAction === 'archive'
+    ? 'noticeHintArchive'
+    : (oldSessionAction === 'keep' ? 'noticeHintKeep' : (oldSessionAction === 'delete' ? 'noticeHintDelete' : ''));
+  if (hintKey && msg[hintKey]) {
+    return `${line1}\n\n${line2}\n\n${msg[hintKey]}`;
+  }
   return `${line1}\n\n${line2}`;
 }
 
@@ -1222,26 +1252,36 @@ function toFileUrl(filePath) {
   return normalized.startsWith('/') ? `file://${normalized}` : `file:///${normalized}`;
 }
 
-export function formatHistoryNavMarkdown({ locale, segments = [], chainMarkdownPath = '' }) {
+export function formatHistoryNavMarkdown({ locale, segments = [], chainMarkdownPath = '', oldSessionAction = 'archive' }) {
   const msg = getMessages(locale);
   if (!Array.isArray(segments) || segments.length === 0) return '';
-  const links = [];
-  let hasDeleted = false;
+  const segLinks = [];
+  let allDeleted = true;
   segments.forEach((seg, idx) => {
     const label = formatTemplate(msg.historySegmentLabel, { num: idx + 1 });
     const rawTitle = typeof seg.title === 'string' ? seg.title.replace(/\s+/g, ' ').trim() : '';
     const shortTitle = rawTitle.length > 28 ? `${rawTitle.slice(0, 28).trim()}...` : rawTitle;
     const text = shortTitle ? `${label} · ${shortTitle}` : label;
-    if (seg.deleted) {
-      hasDeleted = true;
-      links.push(escapeMarkdownLinkText(text));
-    } else if (seg.conversationId) {
-      links.push(`[${escapeMarkdownLinkText(text)}](conversation://${seg.conversationId})`);
+    if (!seg.deleted && seg.conversationId) {
+      allDeleted = false;
+      segLinks.push(`[${escapeMarkdownLinkText(text)}](conversation://${seg.conversationId})`);
     }
   });
-  if (hasDeleted && chainMarkdownPath) {
-    links.push(`[${escapeMarkdownLinkText(msg.historyFileLink)}](${toFileUrl(chainMarkdownPath)})`);
+
+  const effectiveMode = allDeleted ? 'delete' : (oldSessionAction === 'keep' ? 'keep' : 'archive');
+  const headerTpl = effectiveMode === 'delete'
+    ? msg.historyNavHeaderDelete
+    : (effectiveMode === 'keep' ? msg.historyNavHeaderKeep : msg.historyNavHeaderArchive);
+  const headerLine = formatTemplate(headerTpl, { product: msg.productName });
+
+  const actionParts = [];
+  if (segLinks.length > 0) {
+    actionParts.push(`← ${msg.historyNavPrefix} ${segLinks.join(' · ')}`);
   }
-  if (links.length === 0) return '';
-  return `← ${msg.historyNavPrefix} ${links.join(' · ')}`;
+  actionParts.push(`[${escapeMarkdownLinkText(msg.historyOpenPanelLink)}](sidecar://dynamic-context/bridge/?view=history)`);
+  if (chainMarkdownPath) {
+    actionParts.push(`[${escapeMarkdownLinkText(msg.historyOpenDocLink)}](${toFileUrl(chainMarkdownPath)})`);
+  }
+
+  return `${headerLine}\n\n${actionParts.join(' · ')}`;
 }

@@ -170,13 +170,30 @@ test('i18n: covers all 30 locales with zero emoji, clean product copy, and conve
   assert.equal(lines[1], '### [**DarwinADE 桌面壳（续） →**](conversation://11111111-2222-3333-4444-555555555555)');
   assert.equal(EMOJI_RE.test(md), false);
 
+  const mdWithHint = formatNoticeMarkdown({
+    locale: 'zh-CN',
+    triggerType: 'cold',
+    contextTokens: 180000,
+    idleMinutes: 50,
+    newTitle: 'DarwinADE 桌面壳（续）',
+    newConversationId: '11111111-2222-3333-4444-555555555555',
+    oldSessionAction: 'archive',
+  });
+  assert.ok(mdWithHint.includes('自动归档'));
+  assert.ok(mdWithHint.includes('完整拼接历史'));
+
   const navArchive = formatHistoryNavMarkdown({
     locale: 'zh-CN',
     segments: [
       { conversationId: '11111111-2222-3333-4444-555555555555', title: 'Clone Git Repository', deleted: false },
     ],
+    chainMarkdownPath: 'C:\\data\\chains\\11111111.md',
+    oldSessionAction: 'archive',
   });
+  assert.ok(navArchive.includes('自动归档'));
   assert.ok(navArchive.includes('[第 1 段 · Clone Git Repository](conversation://11111111-2222-3333-4444-555555555555)'));
+  assert.ok(navArchive.includes('sidecar://dynamic-context/bridge/?view=history'));
+  assert.ok(navArchive.includes('file:///C:/data/chains/11111111.md'));
   assert.equal(EMOJI_RE.test(navArchive), false);
 
   const navDeleted = formatHistoryNavMarkdown({
@@ -185,7 +202,9 @@ test('i18n: covers all 30 locales with zero emoji, clean product copy, and conve
       { conversationId: '11111111-2222-3333-4444-555555555555', title: 'Old Deleted', deleted: true },
     ],
     chainMarkdownPath: 'C:\\data\\chains\\11111111.md',
+    oldSessionAction: 'delete',
   });
   assert.equal(navDeleted.includes('conversation://'), false);
+  assert.ok(navDeleted.includes('sidecar://dynamic-context/bridge/?view=history'));
   assert.ok(navDeleted.includes('file:///C:/data/chains/11111111.md'));
 });

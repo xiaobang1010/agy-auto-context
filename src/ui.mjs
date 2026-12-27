@@ -572,7 +572,8 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     const params = new URLSearchParams(search);
     const token = (injected && typeof injected.token === 'string' ? injected.token : null) || params.get('token') || '';
     const conversationId = (injected && typeof injected.conversationId === 'string' ? injected.conversationId : null) || params.get('conversationId') || '';
-    return { token, conversationId };
+    const view = params.get('view') || '';
+    return { token, conversationId, view };
   }
 
   const host = readHostConfig();
@@ -591,6 +592,7 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     oldSessionAction: 'archive',
   };
   let historyOpen = false;
+  let autoOpenedHistory = false;
   let historySegments = [];
   let historyFilterSeg = 0;
   let lastChainSummary = { chainId: '', segmentCount: 0, hasHistory: false };
@@ -712,6 +714,10 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     if (cs.hasHistory) {
       $('history-card').classList.remove('hidden');
       $('desc-history').textContent = latestMsg.historyCardDesc.replace('{count}', String(cs.segmentCount));
+      if (host.view === 'history' && !autoOpenedHistory && !historyOpen) {
+        autoOpenedHistory = true;
+        openHistoryView();
+      }
     } else {
       $('history-card').classList.add('hidden');
     }
