@@ -51,6 +51,23 @@ const BASE_EN = Object.freeze({
   fallbackNotice: '{product} · {reason}. Automatic continuation is unavailable here; consider starting a new conversation.',
   noActiveSession: 'No active conversation',
   invalidRange: 'Min trigger cannot exceed context limit',
+  historyNavPrefix: 'Prior segments:',
+  historySegmentLabel: 'Part {num}',
+  historyFileLink: 'View stitched history',
+  historyCardTitle: 'Stitched history',
+  historyCardDesc: '{count} segments · includes archived history',
+  historyViewBtn: 'View →',
+  historyBack: '← Back',
+  historySearchPlaceholder: 'Search across segments...',
+  historyFilterAll: 'All',
+  historyCurrentTag: 'Current',
+  historyArchivedTag: 'Archived',
+  historyKeptTag: 'Kept',
+  historyDeletedTag: 'Local backup',
+  historyRoleUser: 'You',
+  historyRoleAssistant: 'Assistant',
+  historyEmptySearch: 'No matching messages',
+  historyLoading: 'Loading history...',
 });
 
 const RAW_MESSAGES = {
@@ -102,6 +119,23 @@ const RAW_MESSAGES = {
     fallbackNotice: '{product} · {reason}，当前环境暂不支持自动续接，建议新建会话继续。',
     noActiveSession: '暂无活跃会话',
     invalidRange: '最小触发不能高于上下文上限',
+    historyNavPrefix: '历史分段：',
+    historySegmentLabel: '第 {num} 段',
+    historyFileLink: '查看本地完整历史',
+    historyCardTitle: '完整拼接历史',
+    historyCardDesc: '共 {count} 段 · 含前序历史记录',
+    historyViewBtn: '查看 →',
+    historyBack: '← 返回',
+    historySearchPlaceholder: '搜索全部历史分段...',
+    historyFilterAll: '全部',
+    historyCurrentTag: '当前段',
+    historyArchivedTag: '已归档',
+    historyKeptTag: '已保留',
+    historyDeletedTag: '本地备份',
+    historyRoleUser: '你',
+    historyRoleAssistant: '助手',
+    historyEmptySearch: '没有匹配的记录',
+    historyLoading: '正在加载历史...',
   },
   'zh-TW': {
     productName: '動態上下文',
@@ -150,6 +184,23 @@ const RAW_MESSAGES = {
     fallbackNotice: '{product} · {reason}，目前環境暫不支援自動續接，建議開啟新對話繼續。',
     noActiveSession: '尚無進行中的對話',
     invalidRange: '最小觸發不可高於上下文上限',
+    historyNavPrefix: '歷史分段：',
+    historySegmentLabel: '第 {num} 段',
+    historyFileLink: '查看本機完整歷史',
+    historyCardTitle: '完整拼接歷史',
+    historyCardDesc: '共 {count} 段 · 含前序歷史紀錄',
+    historyViewBtn: '查看 →',
+    historyBack: '← 返回',
+    historySearchPlaceholder: '搜尋全部歷史分段...',
+    historyFilterAll: '全部',
+    historyCurrentTag: '目前段',
+    historyArchivedTag: '已封存',
+    historyKeptTag: '已保留',
+    historyDeletedTag: '本機備份',
+    historyRoleUser: '你',
+    historyRoleAssistant: '助手',
+    historyEmptySearch: '沒有相符的紀錄',
+    historyLoading: '正在載入歷史...',
   },
   ja: {
     productName: '動的コンテキスト',
@@ -1160,4 +1211,34 @@ export function formatInPlaceTurnEndNoticeMarkdown({ locale, triggerType, contex
   const msg = getMessages(locale);
   const reason = formatReason({ locale, triggerType, contextTokens, idleMinutes });
   return formatTemplate(msg.noticeInPlaceTurnEnd, { product: msg.productName, reason });
+}
+
+function toFileUrl(filePath) {
+  const normalized = String(filePath || '').replace(/\\/g, '/');
+  if (!normalized) return '';
+  return normalized.startsWith('/') ? `file://${normalized}` : `file:///${normalized}`;
+}
+
+export function formatHistoryNavMarkdown({ locale, segments = [], chainMarkdownPath = '' }) {
+  const msg = getMessages(locale);
+  if (!Array.isArray(segments) || segments.length === 0) return '';
+  const links = [];
+  let hasDeleted = false;
+  segments.forEach((seg, idx) => {
+    const label = formatTemplate(msg.historySegmentLabel, { num: idx + 1 });
+    const rawTitle = typeof seg.title === 'string' ? seg.title.replace(/\s+/g, ' ').trim() : '';
+    const shortTitle = rawTitle.length > 28 ? `${rawTitle.slice(0, 28).trim()}...` : rawTitle;
+    const text = shortTitle ? `${label} · ${shortTitle}` : label;
+    if (seg.deleted) {
+      hasDeleted = true;
+      links.push(escapeMarkdownLinkText(text));
+    } else if (seg.conversationId) {
+      links.push(`[${escapeMarkdownLinkText(text)}](conversation://${seg.conversationId})`);
+    }
+  });
+  if (hasDeleted && chainMarkdownPath) {
+    links.push(`[${escapeMarkdownLinkText(msg.historyFileLink)}](${toFileUrl(chainMarkdownPath)})`);
+  }
+  if (links.length === 0) return '';
+  return `← ${msg.historyNavPrefix} ${links.join(' · ')}`;
 }

@@ -8,6 +8,7 @@ import {
   MESSAGES,
   SUPPORTED_LOCALES,
   detectLocale,
+  formatHistoryNavMarkdown,
   formatNoticeMarkdown,
   formatTitleCont,
   normalizeLocale,
@@ -68,6 +69,7 @@ test('paths: rejects traversal and resolves transcripts dynamically under brain 
 test('config: validates ranges, cross-field bounds, and atomic persistence', () => {
   const dir = mkdtempSync(join(tmpdir(), 'dynctx-cfg-'));
   try {
+    assert.equal(DEFAULT_CONFIG.oldSessionAction, 'archive');
     assert.deepEqual(loadConfig(dir), DEFAULT_CONFIG);
 
     const saved = saveConfig(dir, {
@@ -167,4 +169,23 @@ test('i18n: covers all 30 locales with zero emoji, clean product copy, and conve
   assert.equal(lines[0], '动态上下文 · 上下文已达 312K，已自动续接至新会话');
   assert.equal(lines[1], '### [**DarwinADE 桌面壳（续） →**](conversation://11111111-2222-3333-4444-555555555555)');
   assert.equal(EMOJI_RE.test(md), false);
+
+  const navArchive = formatHistoryNavMarkdown({
+    locale: 'zh-CN',
+    segments: [
+      { conversationId: '11111111-2222-3333-4444-555555555555', title: 'Clone Git Repository', deleted: false },
+    ],
+  });
+  assert.ok(navArchive.includes('[第 1 段 · Clone Git Repository](conversation://11111111-2222-3333-4444-555555555555)'));
+  assert.equal(EMOJI_RE.test(navArchive), false);
+
+  const navDeleted = formatHistoryNavMarkdown({
+    locale: 'zh-CN',
+    segments: [
+      { conversationId: '11111111-2222-3333-4444-555555555555', title: 'Old Deleted', deleted: true },
+    ],
+    chainMarkdownPath: 'C:\\data\\chains\\11111111.md',
+  });
+  assert.equal(navDeleted.includes('conversation://'), false);
+  assert.ok(navDeleted.includes('file:///C:/data/chains/11111111.md'));
 });

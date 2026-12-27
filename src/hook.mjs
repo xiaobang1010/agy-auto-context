@@ -1,15 +1,24 @@
 import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { readChainSegments } from './chain.mjs';
 import { loadConfig } from './config.mjs';
 import {
   detectLocale,
   formatFallbackNoticeMarkdown,
+  formatHistoryNavMarkdown,
   formatInPlaceNoticeMarkdown,
   formatNoticeMarkdown,
 } from './i18n.mjs';
-import { loadState, recordReminderState } from './ledger.mjs';
-import { ensureDir, readJsonSafe, resolvePluginDataDir, resolveSafeTranscriptPath } from './paths.mjs';
+import { loadState, markHistoryNavInjected, recordReminderState } from './ledger.mjs';
+import {
+  ensureDir,
+  isValidConversationId,
+  readJsonSafe,
+  resolveChainMarkdownPath,
+  resolvePluginDataDir,
+  resolveSafeTranscriptPath,
+} from './paths.mjs';
 import { evaluateHandoff, shouldEmitFallbackReminder } from './policy.mjs';
 import { bridgeInfoPath } from './sidecar.mjs';
 import { analyzeEntries, parseTranscriptEntries, resolveEffectiveModel } from './transcript.mjs';
@@ -17,6 +26,77 @@ import { analyzeEntries, parseTranscriptEntries, resolveEffectiveModel } from '.
 const BRIDGE_HANDOFF_TIMEOUT_MS = 85000;
 const BRIDGE_INPLACE_TIMEOUT_MS = 6500;
 const BRIDGE_CLEANUP_TIMEOUT_MS = 2500;
+const MENTION_CONV_ID_RE = /^Conversation ID:\s*([a-zA-Z0-9._:/-]+)(?:,|\s|$)/m;
+const CHAIN_FILE_ID_RE = /chains[\\/]([a-zA-Z0-9._-]+)\.md/i;
+
+function resolveContinuationChainId({ conversationId, lastUserInput, state }) {
+  const fromTarget = state?.handoffTargets?.[conversationId]?.chainId || '';
+  if (fromTarget && isValidConversationId(fromTarget)) return fromTarget;
+  const fromChain = state?.chains?.[conversationId]?.chainId || '';
+  if (fromChain && isValidConversationId(fromChain)) return fromChain;
+  const fromParent = state?.handoffTargets?.[conversationId]?.fromConversationId || '';
+  if (fromParent && isValidConversationId(fromParent)) {
+    return state?.chains?.[fromParent]?.chainId || fromParent;
+  }
+  if (typeof lastUserInput === 'string' && lastUserInput) {
+    const mMention = MENTION_CONV_ID_RE.exec(lastUserInput);
+    if (mMention && isValidConversationId(mMention[1])) {
+      const refId = mMention[1];
+      return state?.chains?.[refId]?.chainId || refId;
+    }
+    const mChain = CHAIN_FILE_ID_RE.exec(lastUserInput);
+    if (mChain && isValidConversationId(mChain[1])) {
+      return mChain[1];
+    }
+  }
+  return '';
+}
+
+function maybeBuildHistoryNavOutput({ pluginDataDir, conversationId, invocationNum, lastUserInput, metrics, state, config, env, nowMs }) {
+  if (invocationNum !== 0 || (metrics?.plannerStepCount || 0) !== 0) return null;
+  if (state?.historyNavInjected?.[conversationId]) return null;
+  const chainId = resolveContinuationChainId({ conversationId, lastUserInput, state });
+  if (!chainId) return null;
+  const priorSegments = readChainSegments(pluginDataDir, chainId)
+    .filter((s) => s?.conversationId && s.conversationId !== conversationId);
+  if (priorSegments.length === 0) return null;
+
+  const locale = detectLocale({
+    configLanguage: config.language,
+    detectedLocale: state.detectedLocale,
+    env,
+    textSample: lastUserInput,
+  });
+  const pendingOldId = state?.pendingCleanup?.[conversationId]?.oldConversationId || '';
+  const pendingAction = state?.pendingCleanup?.[conversationId]?.action || '';
+  const segments = priorSegments.map((s) => ({
+    conversationId: s.conversationId,
+    title: s.title || '',
+    deleted: state?.cleanedUp?.[s.conversationId]?.action === 'delete'
+      || (pendingOldId === s.conversationId && pendingAction === 'delete')
+      || (!state?.cleanedUp?.[s.conversationId] && !pendingOldId && config.oldSessionAction === 'delete'),
+  }));
+  const chainMd = resolveChainMarkdownPath(pluginDataDir, chainId) || '';
+  const markdown = formatHistoryNavMarkdown({
+    locale,
+    segments,
+    chainMarkdownPath: chainMd,
+  });
+  if (!markdown) return null;
+  markHistoryNavInjected(pluginDataDir, conversationId, nowMs);
+  return {
+    injectSteps: [
+      {
+        systemMessage: {
+          systemMessage: '',
+          metadata: {
+            user_markdown: markdown,
+          },
+        },
+      },
+    ],
+  };
+}
 
 function logHookError(pluginDataDir, message) {
   try {
@@ -105,6 +185,19 @@ export async function runPreInvocationHook({
     }
 
     const lastUserInput = typeof stdinPayload.lastUserInput === 'string' ? stdinPayload.lastUserInput : '';
+    const historyNav = maybeBuildHistoryNavOutput({
+      pluginDataDir,
+      conversationId,
+      invocationNum,
+      lastUserInput,
+      metrics,
+      state,
+      config,
+      env,
+      nowMs,
+    });
+    if (historyNav) return historyNav;
+
     const hasAttachment = Boolean(metrics.latestUserInput?.hasAttachment);
     const attachmentPaths = Array.isArray(metrics.latestUserInput?.mediaPaths) ? metrics.latestUserInput.mediaPaths : [];
 

@@ -257,6 +257,88 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     color: var(--error);
     font-size: 12px;
   }
+  .btn-subtle {
+    padding: 5px 11px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: var(--background);
+    color: var(--foreground);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: border-color 140ms ease;
+  }
+  .btn-subtle:hover { border-color: var(--primary); color: var(--primary); }
+  .hist-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .hist-search {
+    width: 100%;
+    padding: 7px 10px;
+    font: inherit;
+    font-size: 12px;
+    color: var(--foreground);
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+  .hist-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .hist-pill {
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--muted-foreground);
+    font: inherit;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .hist-pill.active {
+    border-color: var(--primary);
+    color: var(--primary);
+    font-weight: 600;
+  }
+  .hist-seg {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .hist-seg-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    font-size: 12px;
+  }
+  .hist-seg-title { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hist-seg-meta { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; font-size: 11px; color: var(--muted-foreground); }
+  .hist-tag {
+    padding: 1px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--background);
+    font-size: 10.5px;
+  }
+  .hist-tag.current { border-color: var(--success); color: var(--success); }
+  .hist-items { padding: 10px 14px; display: flex; flex-direction: column; gap: 10px; }
+  .hist-msg { display: flex; flex-direction: column; gap: 3px; }
+  .hist-role { font-size: 11px; font-weight: 600; color: var(--muted-foreground); }
+  .hist-role.user { color: var(--primary); }
+  .hist-body { font-size: 12px; white-space: pre-wrap; word-break: break-word; color: var(--foreground); }
+  .hist-tools { font-size: 11px; color: var(--muted-foreground); }
+  .hist-empty { padding: 18px; text-align: center; font-size: 12px; color: var(--muted-foreground); }
   .hidden { display: none !important; }
   @media (max-width: 400px) {
     .wrap { padding: 16px 12px 28px; }
@@ -273,6 +355,7 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     <span class="badge"><span id="status-dot" class="dot"></span><span id="status-text">${initialMsg.statusHot}</span></span>
   </div>
 
+  <div id="main-view" style="display:flex;flex-direction:column;gap:14px;">
   <div class="card hero">
     <div class="ring-box">
       <svg class="ring-svg" viewBox="0 0 120 120" width="124" height="124" aria-hidden="true">
@@ -298,6 +381,16 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
         <span id="lbl-savings" class="muted">${initialMsg.totalSaved}</span>
         <span id="val-savings" class="savings-val nums">--</span>
       </div>
+    </div>
+  </div>
+
+  <div id="history-card" class="card list-card hidden">
+    <div class="list-row">
+      <div class="row-meta">
+        <div id="lbl-history-title" class="row-title">${initialMsg.historyCardTitle}</div>
+        <div id="desc-history" class="row-desc"></div>
+      </div>
+      <button id="btn-view-history" class="btn-subtle" type="button">${initialMsg.historyViewBtn}</button>
     </div>
   </div>
 
@@ -371,14 +464,25 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
         <div id="desc-old-action" class="row-desc">${initialMsg.oldSessionActionDesc}</div>
       </div>
       <select id="sel-old-action" class="sel-input" aria-label="${initialMsg.oldSessionAction}">
-        <option value="delete">${initialMsg.optOldDelete}</option>
         <option value="archive">${initialMsg.optOldArchive}</option>
         <option value="keep">${initialMsg.optOldKeep}</option>
+        <option value="delete">${initialMsg.optOldDelete}</option>
       </select>
     </div>
   </div>
 
   <div id="cfg-err" class="err-msg hidden"></div>
+  </div>
+
+  <div id="history-view" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
+    <div class="hist-toolbar">
+      <button id="btn-history-back" class="btn-subtle" type="button">${initialMsg.historyBack}</button>
+      <span id="hist-heading" class="title">${initialMsg.historyCardTitle}</span>
+    </div>
+    <input id="hist-search" class="hist-search" type="search" placeholder="${initialMsg.historySearchPlaceholder}" />
+    <div id="hist-pills" class="hist-pills"></div>
+    <div id="hist-list" style="display:flex;flex-direction:column;gap:10px;"></div>
+  </div>
 </div>
 
 <script>
@@ -415,8 +519,12 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     coldIdleMinutes: 45,
     coldMinContextK: 100,
     compactionModel: 'same',
-    oldSessionAction: 'delete',
+    oldSessionAction: 'archive',
   };
+  let historyOpen = false;
+  let historySegments = [];
+  let historyFilterSeg = 0;
+  let lastChainSummary = { chainId: '', segmentCount: 0, hasHistory: false };
 
   function applyTheme(vars) {
     if (!vars || typeof vars !== 'object') return;
@@ -470,9 +578,17 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     $('desc-old-action').textContent = msg.oldSessionActionDesc;
     const oaSel = $('sel-old-action');
     oaSel.setAttribute('aria-label', msg.oldSessionAction);
-    oaSel.options[0].textContent = msg.optOldDelete;
-    oaSel.options[1].textContent = msg.optOldArchive;
-    oaSel.options[2].textContent = msg.optOldKeep;
+    oaSel.options[0].textContent = msg.optOldArchive;
+    oaSel.options[1].textContent = msg.optOldKeep;
+    oaSel.options[2].textContent = msg.optOldDelete;
+    $('lbl-history-title').textContent = msg.historyCardTitle;
+    $('btn-view-history').textContent = msg.historyViewBtn;
+    $('btn-history-back').textContent = msg.historyBack;
+    $('hist-heading').textContent = msg.historyCardTitle;
+    $('hist-search').placeholder = msg.historySearchPlaceholder;
+    if (lastChainSummary.hasHistory) {
+      $('desc-history').textContent = msg.historyCardDesc.replace('{count}', String(lastChainSummary.segmentCount));
+    }
   }
 
   function updateStatusBadge(cfg, cur, pct, inPlaceCompacting) {
@@ -519,7 +635,16 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
       $('in-idle').value = String(cfg.coldIdleMinutes);
       $('in-min').value = String(cfg.coldMinContextK);
       $('sel-compaction-model').value = String(cfg.compactionModel || 'same');
-      $('sel-old-action').value = String(cfg.oldSessionAction || 'delete');
+      $('sel-old-action').value = String(cfg.oldSessionAction || 'archive');
+    }
+
+    const cs = data.chainSummary || { chainId: '', segmentCount: 0, hasHistory: false };
+    lastChainSummary = cs;
+    if (cs.hasHistory) {
+      $('history-card').classList.remove('hidden');
+      $('desc-history').textContent = latestMsg.historyCardDesc.replace('{count}', String(cs.segmentCount));
+    } else {
+      $('history-card').classList.add('hidden');
     }
 
     const cur = data.current || null;
@@ -671,6 +796,148 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
 
   $('sel-compaction-model').addEventListener('change', () => {
     pushConfig({ compactionModel: $('sel-compaction-model').value });
+  });
+
+  function renderHistoryView() {
+    const q = ($('hist-search').value || '').trim().toLowerCase();
+    const pillsEl = $('hist-pills');
+    pillsEl.textContent = '';
+
+    const addPill = (label, segIdx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'hist-pill' + (historyFilterSeg === segIdx ? ' active' : '');
+      btn.textContent = label;
+      btn.addEventListener('click', () => {
+        historyFilterSeg = segIdx;
+        renderHistoryView();
+      });
+      pillsEl.appendChild(btn);
+    };
+
+    addPill(latestMsg.historyFilterAll, 0);
+    historySegments.forEach((seg) => {
+      const label = seg.isCurrent
+        ? latestMsg.historyCurrentTag
+        : latestMsg.historySegmentLabel.replace('{num}', String(seg.index));
+      addPill(label, seg.index);
+    });
+
+    const listEl = $('hist-list');
+    listEl.textContent = '';
+    let renderedCount = 0;
+
+    historySegments.forEach((seg) => {
+      if (historyFilterSeg > 0 && seg.index !== historyFilterSeg) return;
+      const items = (seg.items || []).filter((it) => {
+        if (!q) return true;
+        const hay = ((it.text || '') + ' ' + (it.tools || []).join(' ')).toLowerCase();
+        return hay.includes(q);
+      });
+      if (q && items.length === 0) return;
+      renderedCount += 1;
+
+      const card = document.createElement('div');
+      card.className = 'hist-seg';
+
+      const head = document.createElement('div');
+      head.className = 'hist-seg-head';
+      const titleEl = document.createElement('span');
+      titleEl.className = 'hist-seg-title';
+      const baseLabel = latestMsg.historySegmentLabel.replace('{num}', String(seg.index));
+      titleEl.textContent = seg.title ? (baseLabel + ' · ' + seg.title) : baseLabel;
+
+      const metaEl = document.createElement('span');
+      metaEl.className = 'hist-seg-meta nums';
+      if (seg.contextTokens > 0) {
+        const ctxSpan = document.createElement('span');
+        ctxSpan.textContent = fmtK(seg.contextTokens);
+        metaEl.appendChild(ctxSpan);
+      }
+      const tagEl = document.createElement('span');
+      tagEl.className = 'hist-tag' + (seg.isCurrent ? ' current' : '');
+      tagEl.textContent = seg.status === 'current'
+        ? latestMsg.historyCurrentTag
+        : (seg.status === 'archived'
+          ? latestMsg.historyArchivedTag
+          : (seg.status === 'deleted' ? latestMsg.historyDeletedTag : latestMsg.historyKeptTag));
+      metaEl.appendChild(tagEl);
+
+      head.appendChild(titleEl);
+      head.appendChild(metaEl);
+      card.appendChild(head);
+
+      const itemsWrap = document.createElement('div');
+      itemsWrap.className = 'hist-items';
+      items.forEach((it) => {
+        const row = document.createElement('div');
+        row.className = 'hist-msg';
+        const roleEl = document.createElement('div');
+        roleEl.className = 'hist-role' + (it.role === 'user' ? ' user' : '');
+        roleEl.textContent = it.role === 'user'
+          ? latestMsg.historyRoleUser
+          : (it.role === 'assistant' ? latestMsg.historyRoleAssistant : it.role);
+        row.appendChild(roleEl);
+        if (it.tools && it.tools.length > 0) {
+          const toolEl = document.createElement('div');
+          toolEl.className = 'hist-tools';
+          toolEl.textContent = it.tools.join(', ');
+          row.appendChild(toolEl);
+        }
+        if (it.text) {
+          const bodyEl = document.createElement('div');
+          bodyEl.className = 'hist-body';
+          bodyEl.textContent = it.text;
+          row.appendChild(bodyEl);
+        }
+        itemsWrap.appendChild(row);
+      });
+      card.appendChild(itemsWrap);
+      listEl.appendChild(card);
+    });
+
+    if (renderedCount === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'hist-empty';
+      empty.textContent = latestMsg.historyEmptySearch;
+      listEl.appendChild(empty);
+    }
+  }
+
+  async function openHistoryView() {
+    historyOpen = true;
+    historyFilterSeg = 0;
+    $('main-view').classList.add('hidden');
+    $('history-view').classList.remove('hidden');
+    const listEl = $('hist-list');
+    listEl.textContent = '';
+    const loading = document.createElement('div');
+    loading.className = 'hist-empty';
+    loading.textContent = latestMsg.historyLoading;
+    listEl.appendChild(loading);
+    try {
+      const q = new URLSearchParams();
+      if (host.conversationId) q.set('conversationId', host.conversationId);
+      const res = await fetch('/api/chain?' + q.toString(), {
+        method: 'GET',
+        headers: authHeaders(),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        historySegments = Array.isArray(data.segments) ? data.segments : [];
+        renderHistoryView();
+      }
+    } catch {}
+  }
+
+  $('btn-view-history').addEventListener('click', openHistoryView);
+  $('btn-history-back').addEventListener('click', () => {
+    historyOpen = false;
+    $('history-view').classList.add('hidden');
+    $('main-view').classList.remove('hidden');
+  });
+  $('hist-search').addEventListener('input', () => {
+    if (historyOpen) renderHistoryView();
   });
 
   $('sel-old-action').addEventListener('change', () => {

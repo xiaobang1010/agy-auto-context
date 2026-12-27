@@ -91,6 +91,7 @@ export function loadState(pluginDataDir) {
     cleanedUp: safe.cleanedUp && typeof safe.cleanedUp === 'object' ? safe.cleanedUp : {},
     internalHelpers: safe.internalHelpers && typeof safe.internalHelpers === 'object' ? safe.internalHelpers : {},
     inPlaceCompacting: safe.inPlaceCompacting && typeof safe.inPlaceCompacting === 'object' ? safe.inPlaceCompacting : {},
+    historyNavInjected: safe.historyNavInjected && typeof safe.historyNavInjected === 'object' ? safe.historyNavInjected : {},
     detectedLocale: typeof safe.detectedLocale === 'string' ? safe.detectedLocale : '',
   };
 }
@@ -210,6 +211,21 @@ export function recordReminderState(pluginDataDir, { conversationId, nowMs = Dat
     state.reminded[conversationId] = { remindedAt: nowMs };
     writeJsonAtomic(statePath(pluginDataDir), state);
   }
+  return state;
+}
+
+export function markHistoryNavInjected(pluginDataDir, conversationId, nowMs = Date.now()) {
+  if (!conversationId) return loadState(pluginDataDir);
+  const state = loadState(pluginDataDir);
+  state.historyNavInjected[conversationId] = nowMs;
+  const entries = Object.entries(state.historyNavInjected);
+  if (entries.length > 500) {
+    entries.sort((a, b) => Number(a[1]) - Number(b[1]));
+    for (const [id] of entries.slice(0, entries.length - 500)) {
+      delete state.historyNavInjected[id];
+    }
+  }
+  writeJsonAtomic(statePath(pluginDataDir), state);
   return state;
 }
 
