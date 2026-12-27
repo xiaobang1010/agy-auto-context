@@ -19,7 +19,7 @@ import {
   loadState,
   recordHandoffState,
 } from '../src/ledger.mjs';
-import { evaluateHandoff, evaluateStopCompact, shouldEmitFallbackReminder } from '../src/policy.mjs';
+import { evaluateHandoff, evaluatePostInvocationCompact, evaluateStopCompact, shouldEmitFallbackReminder } from '../src/policy.mjs';
 import { analyzeEntries, resolveEffectiveModel } from '../src/transcript.mjs';
 
 test('transcript: extracts context tokens, cache hit rate, attachment state, and effective model', () => {
@@ -87,6 +87,61 @@ test('transcript: extracts context tokens, cache hit rate, attachment state, and
   assert.equal(postCheckpoint.hasFreshCheckpoint, true);
   assert.equal(postCheckpoint.contextTokens, 0);
   assert.ok(postCheckpoint.idleMinutes < 1);
+
+  const midTurnMetrics = analyzeEntries([
+    {
+      step_index: 0,
+      type: 'USER_INPUT',
+      created_at: new Date(t0).toISOString(),
+      content: '<USER_REQUEST>\nRun check\n</USER_REQUEST>',
+    },
+    {
+      step_index: 1,
+      type: 'PLANNER_RESPONSE',
+      created_at: new Date(t0).toISOString(),
+      input_tokens: 10000,
+      cache_read_tokens: 310000,
+      tool_calls: [{ name: 'run_command' }],
+    },
+    {
+      step_index: 2,
+      type: 'GENERIC',
+      status: 'RUNNING',
+      created_at: new Date(t0).toISOString(),
+    },
+  ], { nowMs: t0 + 5000 });
+  assert.equal(midTurnMetrics.latestPlannerHasToolCalls, true);
+  assert.equal(midTurnMetrics.hasRunningSteps, true);
+  assert.equal(
+    evaluatePostInvocationCompact({
+      conversationId: 'conv-post-mid',
+      config: DEFAULT_CONFIG,
+      metrics: midTurnMetrics,
+      state: { inPlaceCompacting: {}, internalHelpers: {} },
+      nowMs: t0 + 5000,
+    }).reason,
+    'has_tool_calls',
+  );
+  assert.equal(
+    evaluatePostInvocationCompact({
+      conversationId: 'conv-post-run',
+      config: DEFAULT_CONFIG,
+      metrics: { ...midTurnMetrics, latestPlannerHasToolCalls: false },
+      state: { inPlaceCompacting: {}, internalHelpers: {} },
+      nowMs: t0 + 5000,
+    }).reason,
+    'running_steps',
+  );
+  assert.equal(
+    evaluatePostInvocationCompact({
+      conversationId: 'conv-post-ok',
+      config: DEFAULT_CONFIG,
+      metrics: { ...midTurnMetrics, latestPlannerHasToolCalls: false, hasRunningSteps: false },
+      state: { inPlaceCompacting: {}, internalHelpers: {} },
+      nowMs: t0 + 5000,
+    }).shouldCompact,
+    true,
+  );
 });
 
 test('policy: evaluates isolation guards, hot/cold thresholds, and cold stay-in-place anchor', () => {

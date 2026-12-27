@@ -630,12 +630,21 @@ export function createSidecarServer({
         } catch {}
         const expectedTitle = deriveRawTitle(conv);
 
+        const origin = body.origin === 'stop' || body.origin === 'post_invocation'
+          ? body.origin
+          : 'pre_invocation';
+        const isTurnEnd = origin === 'stop' || origin === 'post_invocation';
+
         const pre = await desktopCompact.preflight(expectedTitle);
         if (!pre?.ok) {
           const detail = pre?.reason === 'conversation_mismatch'
             ? `conversation_mismatch (expected="${expectedTitle}", label="${pre?.conversationLabel || ''}", win="${pre?.windowTitle || ''}")`
             : (pre?.reason || 'preflight_failed');
           sendJson(res, 200, { ok: false, fallback: true, reason: detail });
+          return;
+        }
+        if (isTurnEnd && pre.composerEmpty === false) {
+          sendJson(res, 200, { ok: false, fallback: true, reason: 'composer_not_empty' });
           return;
         }
 
@@ -657,13 +666,15 @@ export function createSidecarServer({
           transcriptPath: safeTxPath || '',
           lsAddress: env.ANTIGRAVITY_LS_ADDRESS || '',
           csrfToken: env.ANTIGRAVITY_CSRF_TOKEN || '',
-          currentUserInput: typeof body.currentUserInput === 'string' ? body.currentUserInput : '',
-          attachmentPaths: Array.isArray(body.attachmentPaths)
-            ? body.attachmentPaths.filter((p) => typeof p === 'string' && p.trim())
-            : [],
+          currentUserInput: isTurnEnd ? '' : (typeof body.currentUserInput === 'string' ? body.currentUserInput : ''),
+          attachmentPaths: isTurnEnd
+            ? []
+            : (Array.isArray(body.attachmentPaths)
+              ? body.attachmentPaths.filter((p) => typeof p === 'string' && p.trim())
+              : []),
           baselineCheckpointCount,
           triggerType: body.triggerType === 'cold' ? 'cold' : 'hot',
-          origin: body.origin === 'stop' ? 'stop' : 'pre_invocation',
+          origin,
           contextTokens: Number(body.contextTokens) || 0,
           idleMinutes: Number(body.idleMinutes) || 0,
           logPath: join(pluginDataDir, 'desktop-compact.log'),

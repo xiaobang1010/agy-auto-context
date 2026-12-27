@@ -160,6 +160,32 @@ export function evaluateStopCompact({
   };
 }
 
+export function evaluatePostInvocationCompact({
+  conversationId = '',
+  rootConversationId = '',
+  config,
+  metrics,
+  state,
+  nowMs = Date.now(),
+} = {}) {
+  if (metrics?.latestPlannerHasToolCalls) {
+    return { shouldCompact: false, reason: 'has_tool_calls' };
+  }
+  if (metrics?.hasRunningSteps) {
+    return { shouldCompact: false, reason: 'running_steps' };
+  }
+  return evaluateStopCompact({
+    conversationId,
+    rootConversationId,
+    terminationReason: 'NO_TOOL_CALL',
+    fullyIdle: true,
+    config,
+    metrics,
+    state,
+    nowMs,
+  });
+}
+
 export function classifyTriggerType({ idleMinutes = 0, config } = {}) {
   return Number(idleMinutes) >= Number(config?.coldIdleMinutes || 45) ? 'cold' : 'hot';
 }

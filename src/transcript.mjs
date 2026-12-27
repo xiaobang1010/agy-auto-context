@@ -79,6 +79,7 @@ export function analyzeEntries(entries, { nowMs = Date.now() } = {}) {
   let totalInputTokens = 0;
   let totalCacheReadTokens = 0;
   let latestUserEntry = null;
+  let latestUserEntryIdx = -1;
   let checkpointCount = 0;
   let lastCheckpointStepIndex = -1;
   let lastCheckpointTimestampMs = 0;
@@ -90,6 +91,7 @@ export function analyzeEntries(entries, { nowMs = Date.now() } = {}) {
     if (!entry || typeof entry !== 'object') continue;
     if (entry.type === 'USER_INPUT') {
       latestUserEntry = entry;
+      latestUserEntryIdx = i;
       continue;
     }
     if (entry.type === 'CHECKPOINT' && entry.status === 'DONE') {
@@ -122,7 +124,17 @@ export function analyzeEntries(entries, { nowMs = Date.now() } = {}) {
       cacheReadTokens,
       outputTokens,
       contextTokens,
+      hasToolCalls: Array.isArray(entry.tool_calls) && entry.tool_calls.length > 0,
     });
+  }
+
+  let hasRunningSteps = false;
+  for (let i = Math.max(0, latestUserEntryIdx + 1); i < entries.length; i += 1) {
+    const entry = entries[i];
+    if (entry && typeof entry === 'object' && entry.status === 'RUNNING') {
+      hasRunningSteps = true;
+      break;
+    }
   }
 
   const latestPlanner = plannerSteps.length > 0 ? plannerSteps[plannerSteps.length - 1] : null;
@@ -144,6 +156,9 @@ export function analyzeEntries(entries, { nowMs = Date.now() } = {}) {
     plannerSteps,
     plannerStepCount: plannerSteps.length,
     contextTokens: hasFreshCheckpoint ? 0 : (latestPlanner?.contextTokens || 0),
+    latestPlannerStepIndex: latestPlanner ? latestPlanner.stepIndex : -1,
+    latestPlannerHasToolCalls: Boolean(latestPlanner?.hasToolCalls),
+    hasRunningSteps,
     checkpointCount,
     lastCheckpointStepIndex,
     lastCheckpointTimestampMs,
