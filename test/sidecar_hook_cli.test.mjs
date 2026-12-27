@@ -8,6 +8,7 @@ import { loadConfig, saveConfig } from '../src/config.mjs';
 import { runPreInvocationHook } from '../src/hook.mjs';
 import { loadState } from '../src/ledger.mjs';
 import { bridgeInfoPath, startSidecar } from '../src/sidecar.mjs';
+import { runStopHook } from '../src/stop_hook.mjs';
 
 const EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
 
@@ -551,6 +552,33 @@ test('in-place native compact: runs desktop helper when enabled, completes with 
     assert.ok(coldCreatedPayloads[0].prompt.includes('@[conversation:'));
     assert.ok(coldCreatedPayloads[0].prompt.includes('transcript.jsonl'));
     assert.equal(coldCreatedPayloads[0].prompt.includes('handoffs'), false);
+
+    const stopConvId = '99999999-1111-2222-3333-444444444444';
+    const stopTxPath = writeSampleTranscript(appData, stopConvId, {
+      contextInput: 10000,
+      cacheRead: 310000,
+      tsIso: new Date(nowMs - 30000).toISOString(),
+      model: 'gemini-4-neon-high',
+    });
+    preflightResult = { ok: true, composerEmpty: true, windowTitle: 'Live Task' };
+    const stopOut = await runStopHook({
+      stdinPayload: {
+        conversationId: stopConvId,
+        rootConversationId: stopConvId,
+        terminationReason: 'NO_TOOL_CALL',
+        fullyIdle: true,
+        transcriptPath: stopTxPath,
+      },
+      env,
+      nowMs,
+    });
+    assert.deepEqual(stopOut, {});
+    assert.equal(launchedJobs.length, 2);
+    assert.equal(launchedJobs[1].conversationId, stopConvId);
+    assert.equal(launchedJobs[1].origin, 'stop');
+    assert.equal(launchedJobs[1].currentUserInput, '');
+    assert.deepEqual(launchedJobs[1].attachmentPaths, []);
+    assert.ok(loadState(pluginData).inPlaceCompacting[stopConvId] > 0);
   } finally {
     await handle.close();
     rmSync(root, { recursive: true, force: true });

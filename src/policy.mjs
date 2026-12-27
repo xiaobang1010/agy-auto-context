@@ -93,6 +93,73 @@ export function evaluateHandoff({
   };
 }
 
+export function evaluateStopCompact({
+  conversationId = '',
+  rootConversationId = '',
+  terminationReason = '',
+  fullyIdle = true,
+  config,
+  metrics,
+  state,
+  nowMs = Date.now(),
+} = {}) {
+  if (!config?.enabled) {
+    return { shouldCompact: false, reason: 'disabled' };
+  }
+  if (!config?.nativeCompact) {
+    return { shouldCompact: false, reason: 'native_compact_disabled' };
+  }
+  if (terminationReason && terminationReason !== 'NO_TOOL_CALL') {
+    return { shouldCompact: false, reason: 'non_normal_stop' };
+  }
+  if (fullyIdle === false) {
+    return { shouldCompact: false, reason: 'not_fully_idle' };
+  }
+  if (conversationId && state?.internalHelpers?.[conversationId]) {
+    return { shouldCompact: false, reason: 'internal_helper' };
+  }
+  const compactingAt = conversationId ? Number(state?.inPlaceCompacting?.[conversationId]) || 0 : 0;
+  if (compactingAt > 0 && (nowMs - compactingAt) < 180000) {
+    return { shouldCompact: false, reason: 'in_place_compacting' };
+  }
+  if (rootConversationId && conversationId && conversationId !== rootConversationId) {
+    return { shouldCompact: false, reason: 'subagent' };
+  }
+  if (!metrics || !metrics.plannerStepCount || !metrics.lastAssistantTimestampMs) {
+    return { shouldCompact: false, reason: 'no_prior_model_step' };
+  }
+  if (metrics.hasFreshCheckpoint) {
+    return { shouldCompact: false, reason: 'fresh_checkpoint' };
+  }
+  const latestText = typeof metrics.latestUserInput?.text === 'string' ? metrics.latestUserInput.text.trim() : '';
+  if (latestText.startsWith('/compact')) {
+    return { shouldCompact: false, reason: 'already_compact_command' };
+  }
+
+  const contextTokens = Number(metrics.contextTokens) || 0;
+  const hotLimitTokens = Number(config.hotMaxContextK) * 1000;
+  const coldIdleMinutes = Number(config.coldIdleMinutes);
+  const idleMinutes = Math.max(0, (nowMs - metrics.lastAssistantTimestampMs) / 60000);
+
+  if (idleMinutes >= coldIdleMinutes) {
+    return { shouldCompact: false, reason: 'cold_cache' };
+  }
+  if (contextTokens >= hotLimitTokens) {
+    return {
+      shouldCompact: true,
+      triggerType: 'hot',
+      contextTokens,
+      idleMinutes,
+    };
+  }
+  return {
+    shouldCompact: false,
+    reason: 'below_threshold',
+    contextTokens,
+    idleMinutes,
+  };
+}
+
 export function classifyTriggerType({ idleMinutes = 0, config } = {}) {
   return Number(idleMinutes) >= Number(config?.coldIdleMinutes || 45) ? 'cold' : 'hot';
 }

@@ -19,7 +19,7 @@ import {
   loadState,
   recordHandoffState,
 } from '../src/ledger.mjs';
-import { evaluateHandoff, shouldEmitFallbackReminder } from '../src/policy.mjs';
+import { evaluateHandoff, evaluateStopCompact, shouldEmitFallbackReminder } from '../src/policy.mjs';
 import { analyzeEntries, resolveEffectiveModel } from '../src/transcript.mjs';
 
 test('transcript: extracts context tokens, cache hit rate, attachment state, and effective model', () => {
@@ -284,6 +284,76 @@ test('policy: evaluates isolation guards, hot/cold thresholds, and cold stay-in-
   );
 
   assert.equal(
+    evaluateStopCompact({
+      conversationId: convId,
+      rootConversationId: convId,
+      terminationReason: 'NO_TOOL_CALL',
+      fullyIdle: true,
+      config: DEFAULT_CONFIG,
+      metrics: { plannerStepCount: 4, contextTokens: 310000, lastAssistantTimestampMs: fiveMinAgo, hasFreshCheckpoint: false },
+      state: emptyState,
+      nowMs: baseNow,
+    }).shouldCompact,
+    true,
+  );
+
+  assert.equal(
+    evaluateStopCompact({
+      conversationId: convId,
+      rootConversationId: convId,
+      terminationReason: 'USER_CANCELED',
+      fullyIdle: true,
+      config: DEFAULT_CONFIG,
+      metrics: { plannerStepCount: 4, contextTokens: 310000, lastAssistantTimestampMs: fiveMinAgo, hasFreshCheckpoint: false },
+      state: emptyState,
+      nowMs: baseNow,
+    }).reason,
+    'non_normal_stop',
+  );
+
+  assert.equal(
+    evaluateStopCompact({
+      conversationId: convId,
+      rootConversationId: convId,
+      terminationReason: 'NO_TOOL_CALL',
+      fullyIdle: false,
+      config: DEFAULT_CONFIG,
+      metrics: { plannerStepCount: 4, contextTokens: 310000, lastAssistantTimestampMs: fiveMinAgo, hasFreshCheckpoint: false },
+      state: emptyState,
+      nowMs: baseNow,
+    }).reason,
+    'not_fully_idle',
+  );
+
+  assert.equal(
+    evaluateStopCompact({
+      conversationId: convId,
+      rootConversationId: convId,
+      terminationReason: 'NO_TOOL_CALL',
+      fullyIdle: true,
+      config: { ...DEFAULT_CONFIG, nativeCompact: false },
+      metrics: { plannerStepCount: 4, contextTokens: 310000, lastAssistantTimestampMs: fiveMinAgo, hasFreshCheckpoint: false },
+      state: emptyState,
+      nowMs: baseNow,
+    }).reason,
+    'native_compact_disabled',
+  );
+
+  assert.equal(
+    evaluateStopCompact({
+      conversationId: convId,
+      rootConversationId: convId,
+      terminationReason: 'NO_TOOL_CALL',
+      fullyIdle: true,
+      config: DEFAULT_CONFIG,
+      metrics: { plannerStepCount: 4, contextTokens: 310000, lastAssistantTimestampMs: fiveMinAgo, hasFreshCheckpoint: true },
+      state: emptyState,
+      nowMs: baseNow,
+    }).reason,
+    'fresh_checkpoint',
+  );
+
+  assert.equal(
     shouldEmitFallbackReminder({
       conversationId: convId,
       lastAssistantTimestampMs: sixtyMinAgo,
@@ -305,6 +375,76 @@ test('policy: evaluates isolation guards, hot/cold thresholds, and cold stay-in-
       nowMs: baseNow,
     }).reason,
     'in_place_compacting',
+  );
+
+  assert.equal(
+    evaluateStopCompact({
+      conversationId: convId,
+      rootConversationId: convId,
+      terminationReason: 'NO_TOOL_CALL',
+      fullyIdle: true,
+      config: DEFAULT_CONFIG,
+      metrics: { plannerStepCount: 4, contextTokens: 310000, lastAssistantTimestampMs: fiveMinAgo, hasFreshCheckpoint: false },
+      state: emptyState,
+      nowMs: baseNow,
+    }).shouldCompact,
+    true,
+  );
+
+  assert.equal(
+    evaluateStopCompact({
+      conversationId: convId,
+      rootConversationId: convId,
+      terminationReason: 'USER_CANCELED',
+      fullyIdle: true,
+      config: DEFAULT_CONFIG,
+      metrics: { plannerStepCount: 4, contextTokens: 310000, lastAssistantTimestampMs: fiveMinAgo, hasFreshCheckpoint: false },
+      state: emptyState,
+      nowMs: baseNow,
+    }).reason,
+    'non_normal_stop',
+  );
+
+  assert.equal(
+    evaluateStopCompact({
+      conversationId: convId,
+      rootConversationId: convId,
+      terminationReason: 'NO_TOOL_CALL',
+      fullyIdle: false,
+      config: DEFAULT_CONFIG,
+      metrics: { plannerStepCount: 4, contextTokens: 310000, lastAssistantTimestampMs: fiveMinAgo, hasFreshCheckpoint: false },
+      state: emptyState,
+      nowMs: baseNow,
+    }).reason,
+    'not_fully_idle',
+  );
+
+  assert.equal(
+    evaluateStopCompact({
+      conversationId: convId,
+      rootConversationId: convId,
+      terminationReason: 'NO_TOOL_CALL',
+      fullyIdle: true,
+      config: { ...DEFAULT_CONFIG, nativeCompact: false },
+      metrics: { plannerStepCount: 4, contextTokens: 310000, lastAssistantTimestampMs: fiveMinAgo, hasFreshCheckpoint: false },
+      state: emptyState,
+      nowMs: baseNow,
+    }).reason,
+    'native_compact_disabled',
+  );
+
+  assert.equal(
+    evaluateStopCompact({
+      conversationId: convId,
+      rootConversationId: convId,
+      terminationReason: 'NO_TOOL_CALL',
+      fullyIdle: true,
+      config: DEFAULT_CONFIG,
+      metrics: { plannerStepCount: 4, contextTokens: 310000, lastAssistantTimestampMs: fiveMinAgo, hasFreshCheckpoint: true },
+      state: emptyState,
+      nowMs: baseNow,
+    }).reason,
+    'fresh_checkpoint',
   );
 
   assert.equal(
