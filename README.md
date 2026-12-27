@@ -11,19 +11,14 @@ Stop watching your 5-hour and weekly Antigravity quota evaporate from cold-cache
 
 ![Dynamic Context Preview](./assets/preview-en.svg)
 
-## Real 7-Day Before / After
+## Real 7-Day Results: Accurate Cache Hit Rate & Quota Stretch
 
 Measured directly from raw local `transcript.jsonl` logs across **7 days / 41 sessions / 2,375 steps** (Gemini 4 Neon & Helium):
 
-| Metric | Before (839 steps) | After (1,536 steps) | Change |
+| Metric | Before (839 steps) | After (1,536 steps) | Impact |
 | :--- | :---: | :---: | :--- |
-| **Real cache hit rate** | `90.5%` | **`95.0%`** (`95.5%` on managed chains) | Miss rate cut nearly in half |
-| **Uncached input / step** | `21.5K` | **`7.8K`** | **`-63.7%`** |
-| **100K+ cold-cache spikes** | `51` (`13.25M` uncached) | **`12`** (`1.87M` uncached) | **`-87%`** per step |
-| **Avg / peak context** | `224.9K` (`512K` peak) | **`154.6K`** (`338K` cap) | No runaway 500K bloat |
-| **Same 5h / weekly quota capacity** | `839` steps | **`~1,470` steps** | **`~1.75×` quota stretch** |
-
-In plain terms (weighted by Gemini 4 token ratios): a weekly quota that previously ran dry after ~`300M` tokens of heavy development now stretches to **`520M+` worth of continuous work** (on `Gemini Helium (High)` alone, same-model before/after reached **`2.1×`**).
+| **True cache hit rate** | `90.5%` | **`95.0%`** (`95.5%` on managed chains) | Real per-step `cache_read / total_input` — never inflated like tools that miscount stale cache |
+| **5h / Weekly quota stretch** | `839` steps (`1.0×`) | **`~1,470` steps (`~1.75×`)** | Same weekly quota stretches ~`300M` workload to **`520M+`** (`2.1×` on `Gemini Helium` alone) |
 
 ## When It Triggers
 
