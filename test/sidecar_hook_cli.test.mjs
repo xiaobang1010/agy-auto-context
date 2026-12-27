@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { runCli } from '../src/cli.mjs';
 import { loadConfig, saveConfig } from '../src/config.mjs';
+import { launchNativeCompact } from '../src/desktop_compact.mjs';
 import { runPreInvocationHook } from '../src/hook.mjs';
 import { loadState } from '../src/ledger.mjs';
 import { bridgeInfoPath, startSidecar } from '../src/sidecar.mjs';
@@ -579,6 +580,34 @@ test('in-place native compact: runs desktop helper when enabled, completes with 
     assert.equal(launchedJobs[1].currentUserInput, '');
     assert.deepEqual(launchedJobs[1].attachmentPaths, []);
     assert.ok(loadState(pluginData).inPlaceCompacting[stopConvId] > 0);
+
+    let capturedSpawnOpts = null;
+    let exitedCode = null;
+    const launchRes = launchNativeCompact({
+      job: { conversationId: stopConvId },
+      platform: 'win32',
+      scriptPath: txPath,
+      spawnImpl: (_cmd, _args, opts) => {
+        capturedSpawnOpts = opts;
+        const handlers = {};
+        return {
+          pid: 12345,
+          stdin: { write() {}, end() {} },
+          stderr: { on() {} },
+          on(ev, fn) {
+            handlers[ev] = fn;
+            if (ev === 'close') setImmediate(() => fn(0));
+          },
+          unref() {},
+        };
+      },
+      onExit: ({ code }) => { exitedCode = code; },
+    });
+    assert.equal(launchRes.ok, true);
+    assert.equal(capturedSpawnOpts.detached, false);
+    assert.equal(capturedSpawnOpts.windowsHide, true);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(exitedCode, 0);
   } finally {
     await handle.close();
     rmSync(root, { recursive: true, force: true });

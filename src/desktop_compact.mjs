@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -109,7 +109,12 @@ export async function preflightNativeCompact({
     spawnImpl,
   });
   if (!res?.ok) {
-    return { ok: false, reason: res?.reason || 'preflight_failed' };
+    return {
+      ok: false,
+      reason: res?.reason || 'preflight_failed',
+      windowTitle: res?.windowTitle || '',
+      conversationLabel: res?.conversationLabel || '',
+    };
   }
   if (res.composerEmpty === false) {
     return { ok: false, reason: 'composer_not_empty', ...res };
@@ -117,26 +122,53 @@ export async function preflightNativeCompact({
   return res;
 }
 
+function appendHelperLog(logPath, message) {
+  if (!logPath || typeof logPath !== 'string') return;
+  try {
+    mkdirSync(dirname(logPath), { recursive: true });
+    appendFileSync(logPath, `${new Date().toISOString()} [launcher] ${message}\n`, 'utf-8');
+  } catch {}
+}
+
 export function launchNativeCompact({
   job,
   platform = process.platform,
   scriptPath = '',
   spawnImpl = spawn,
+  onExit = null,
 } = {}) {
   if (!isNativeCompactSupported({ platform, scriptPath })) {
     return { ok: false, reason: 'unsupported_platform' };
   }
   const resolvedScript = resolveNativeCompactScript(scriptPath);
+  const logPath = typeof job?.logPath === 'string' ? job.logPath : '';
   try {
     const child = spawnImpl(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-File', resolvedScript, '-Action', 'compact'],
       {
-        detached: true,
+        detached: false,
         windowsHide: true,
-        stdio: ['pipe', 'ignore', 'ignore'],
+        stdio: ['pipe', 'ignore', 'pipe'],
       },
     );
+    const errChunks = [];
+    child.stderr?.on('data', (c) => errChunks.push(c));
+    child.on?.('error', (err) => {
+      appendHelperLog(logPath, `spawn error: ${err?.message || err}`);
+      if (typeof onExit === 'function') {
+        try { onExit({ code: -1, error: err?.message || String(err) }); } catch {}
+      }
+    });
+    child.on?.('close', (code) => {
+      const stderrText = Buffer.concat(errChunks).toString('utf-8').trim();
+      if (code !== 0 || stderrText) {
+        appendHelperLog(logPath, `helper exited code=${code}${stderrText ? ` stderr=${stderrText}` : ''}`);
+      }
+      if (typeof onExit === 'function') {
+        try { onExit({ code, stderr: stderrText }); } catch {}
+      }
+    });
     child.stdin?.write(JSON.stringify(job || {}), 'utf-8');
     child.stdin?.end();
     if (typeof child.unref === 'function') {
@@ -144,6 +176,7 @@ export function launchNativeCompact({
     }
     return { ok: true, pid: child.pid || 0 };
   } catch (err) {
+    appendHelperLog(logPath, `launch failed: ${err?.message || err}`);
     return { ok: false, reason: `launch_failed:${err?.message || err}` };
   }
 }
@@ -160,8 +193,8 @@ export function createDesktopCompactDriver({
     preflight(expectedTitle = '') {
       return preflightNativeCompact({ expectedTitle, platform, scriptPath, spawnImpl });
     },
-    launch(job) {
-      return launchNativeCompact({ job, platform, scriptPath, spawnImpl });
+    launch(job, options = {}) {
+      return launchNativeCompact({ job, platform, scriptPath, spawnImpl, ...options });
     },
   };
 }

@@ -5,8 +5,8 @@
 )
 
 $ErrorActionPreference = 'Stop'
-[Console]::InputEncoding = [System.Text.Encoding]::UTF8
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+try { [Console]::InputEncoding = [System.Text.Encoding]::UTF8 } catch {}
+try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
 
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
@@ -303,6 +303,8 @@ function Find-AntigravityTarget {
   $ordered = $windows | Sort-Object -Property @{ Expression = { if ($_.isForeground) { 0 } else { 1 } } }, @{ Expression = { if ($_.iconic) { 1 } else { 0 } } }
   $sawMinimized = $false
   $sawMismatch = $false
+  $lastMismatchWindow = ''
+  $lastMismatchLabel = ''
 
   foreach ($win in $ordered) {
     if ($win.iconic) {
@@ -336,7 +338,6 @@ function Find-AntigravityTarget {
           $bestComposer = $cb
           break
         }
-        if ($null -eq $bestComposer) { $bestComposer = $cb }
       }
       if ($null -eq $bestComposer) { continue }
 
@@ -363,6 +364,8 @@ function Find-AntigravityTarget {
 
       if (-not (Test-TitleMatch -ExpectedTitle $ExpectedTitle -WindowTitle $win.title -ConversationLabel $convLabel)) {
         $sawMismatch = $true
+        $lastMismatchWindow = $win.title
+        $lastMismatchLabel = $convLabel
         continue
       }
 
@@ -386,7 +389,14 @@ function Find-AntigravityTarget {
     }
   }
 
-  if ($sawMismatch) { return @{ ok = $false; reason = 'conversation_mismatch' } }
+  if ($sawMismatch) {
+    return @{
+      ok = $false
+      reason = 'conversation_mismatch'
+      windowTitle = $lastMismatchWindow
+      conversationLabel = $lastMismatchLabel
+    }
+  }
   if ($sawMinimized) { return @{ ok = $false; reason = 'window_minimized' } }
   return @{ ok = $false; reason = 'composer_not_found' }
 }
