@@ -59,12 +59,15 @@ export function createConversationClient({
       const res = await rpc('CreateConversation', payload);
       return res?.conversation || res;
     },
-    async archiveConversation(conversationId) {
+    async updateConversationAnnotations(conversationId, annotations) {
       const res = await rpc('UpdateConversation', {
         conversationId,
-        annotations: { archived: true },
+        annotations: annotations || {},
       });
       return res?.conversation || res;
+    },
+    async archiveConversation(conversationId) {
+      return this.updateConversationAnnotations(conversationId, { archived: true });
     },
     async deleteConversation(conversationId) {
       return rpc('DeleteConversation', { conversationId });

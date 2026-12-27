@@ -359,6 +359,22 @@ export async function executeCompactedHandoff({
     throw new Error('CreateConversation returned no conversation id');
   }
 
+  const inheritedAnnotations = {};
+  if (oldConv?.annotations?.pinned === true) {
+    inheritedAnnotations.pinned = true;
+  }
+  if (oldConv?.annotations?.starred === true) {
+    inheritedAnnotations.starred = true;
+  }
+  if (typeof oldConv?.annotations?.conversationGroupId === 'string' && oldConv.annotations.conversationGroupId.trim()) {
+    inheritedAnnotations.conversationGroupId = oldConv.annotations.conversationGroupId.trim();
+  }
+  if (Object.keys(inheritedAnnotations).length > 0 && typeof lsClient.updateConversationAnnotations === 'function') {
+    try {
+      await lsClient.updateConversationAnnotations(newConversationId, inheritedAnnotations);
+    } catch {}
+  }
+
   appendLedgerEntry(pluginDataDir, {
     oldConversationId,
     newConversationId,
