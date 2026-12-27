@@ -1,64 +1,90 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 364" width="860" height="364" fill="none">
-  <rect width="860" height="364" rx="16" fill="#09090b"/>
-  <rect x="0.5" y="0.5" width="859" height="363" rx="15.5" stroke="#242429"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 420" width="920" height="420" fill="none">
+  <rect width="920" height="420" rx="16" fill="#09090b"/>
+  <rect x="0.5" y="0.5" width="919" height="419" rx="15.5" stroke="#242429"/>
 
   <g font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif">
-    <text x="32" y="42" fill="#f4f4f5" font-size="14" font-weight="600">动态上下文</text>
-    <rect x="334" y="26" width="94" height="22" rx="11" fill="#111114" stroke="#242429"/>
-    <circle cx="348" cy="37" r="3.5" fill="#22c55e"/>
-    <text x="358" y="41" fill="#a1a1aa" font-size="11">热缓存健康</text>
+    <text x="28" y="38" fill="#f4f4f5" font-size="14" font-weight="600">动态上下文</text>
+    <rect x="346" y="22" width="94" height="22" rx="11" fill="#111114" stroke="#242429"/>
+    <circle cx="360" cy="33" r="3.5" fill="#22c55e"/>
+    <text x="370" y="37" fill="#a1a1aa" font-size="11">热缓存健康</text>
 
-    <rect x="28" y="58" width="400" height="148" rx="14" fill="#111114" stroke="#242429"/>
-    <g transform="translate(96, 132)">
-      <circle cx="0" cy="0" r="44" stroke="#242429" stroke-width="8.5"/>
-      <circle cx="0" cy="0" r="44" stroke="#3b82f6" stroke-width="8.5" stroke-linecap="round" stroke-dasharray="276.46" stroke-dashoffset="55.3" transform="rotate(-90)"/>
-      <text x="0" y="2" text-anchor="middle" fill="#f4f4f5" font-size="22" font-weight="700">80%</text>
-      <text x="0" y="19" text-anchor="middle" fill="#8e8e98" font-size="10.5">241K / 300K</text>
+    <rect x="24" y="54" width="416" height="136" rx="14" fill="#111114" stroke="#242429"/>
+    <g transform="translate(94, 122)">
+      <circle cx="0" cy="0" r="42" stroke="#242429" stroke-width="8.5"/>
+      <circle cx="0" cy="0" r="42" stroke="#3b82f6" stroke-width="8.5" stroke-linecap="round" stroke-dasharray="263.89" stroke-dashoffset="100.28" transform="rotate(-90)"/>
+      <text x="0" y="2" text-anchor="middle" fill="#f4f4f5" font-size="21" font-weight="700">62%</text>
+      <text x="0" y="19" text-anchor="middle" fill="#8e8e98" font-size="10.5">186K / 300K</text>
     </g>
 
-    <text x="172" y="96" fill="#8e8e98" font-size="12">缓存命中率</text>
-    <text x="406" y="96" text-anchor="end" fill="#f4f4f5" font-size="14" font-weight="600">96.3%</text>
+    <text x="166" y="88" fill="#8e8e98" font-size="12">缓存命中率</text>
+    <text x="418" y="88" text-anchor="end" fill="#f4f4f5" font-size="14" font-weight="600">94.9%</text>
 
-    <text x="172" y="128" fill="#8e8e98" font-size="12">空闲时间</text>
-    <text x="406" y="128" text-anchor="end" fill="#f4f4f5" font-size="12.5">1m / 45m</text>
+    <text x="166" y="116" fill="#8e8e98" font-size="12">空闲时间</text>
+    <text x="418" y="116" text-anchor="end" fill="#f4f4f5" font-size="12.5">2m / 45m</text>
 
-    <line x1="172" y1="146" x2="406" y2="146" stroke="#242429"/>
-    <text x="172" y="172" fill="#8e8e98" font-size="12">累计已省</text>
-    <text x="406" y="172" text-anchor="end" fill="#22c55e" font-size="13" font-weight="600">412.6K (46.8%)</text>
+    <line x1="166" y1="133" x2="418" y2="133" stroke="#242429"/>
+    <text x="166" y="160" fill="#8e8e98" font-size="12">本会话已省</text>
+    <text x="418" y="160" text-anchor="end" fill="#22c55e" font-size="13.5" font-weight="600">10.7M (55.9%)</text>
 
-    <rect x="28" y="220" width="400" height="116" rx="14" fill="#111114" stroke="#242429"/>
-    <text x="48" y="250" fill="#f4f4f5" font-size="12.5" font-weight="500">自动续接</text>
-    <text x="48" y="266" fill="#8e8e98" font-size="10.5">到达上限或冷缓存空闲时自动开启新会话</text>
-    <rect x="372" y="242" width="36" height="20" rx="10" fill="#3b82f6"/>
-    <circle cx="398" cy="252" r="8" fill="#ffffff"/>
+    <rect x="24" y="202" width="416" height="52" rx="12" fill="#111114" stroke="#242429"/>
+    <text x="42" y="224" fill="#f4f4f5" font-size="12.5" font-weight="500">完整拼接历史</text>
+    <text x="42" y="241" fill="#8e8e98" font-size="10.5">共 7 段 · 含前序已归档历史记录</text>
+    <rect x="358" y="214" width="64" height="28" rx="7" fill="#09090b" stroke="#242429"/>
+    <text x="390" y="232" text-anchor="middle" fill="#f4f4f5" font-size="11.5" font-weight="500">查看 →</text>
 
-    <line x1="28" y1="282" x2="428" y2="282" stroke="#242429"/>
-    <text x="48" y="314" fill="#8e8e98" font-size="11.5">上限</text>
-    <rect x="80" y="299" width="54" height="22" rx="6" fill="#09090b" stroke="#242429"/>
-    <text x="107" y="314" text-anchor="middle" fill="#f4f4f5" font-size="11.5">300K</text>
+    <rect x="24" y="266" width="416" height="130" rx="14" fill="#111114" stroke="#242429"/>
+    <text x="42" y="290" fill="#f4f4f5" font-size="12" font-weight="500">启用动态上下文</text>
+    <text x="42" y="303" fill="#8e8e98" font-size="10">到达上下文上限或冷缓存空闲时自动优化</text>
+    <rect x="386" y="278" width="36" height="20" rx="10" fill="#3b82f6"/>
+    <circle cx="412" cy="288" r="8" fill="#ffffff"/>
 
-    <text x="158" y="314" fill="#8e8e98" font-size="11.5">空闲</text>
-    <rect x="190" y="299" width="60" height="22" rx="6" fill="#09090b" stroke="#242429"/>
-    <text x="220" y="314" text-anchor="middle" fill="#f4f4f5" font-size="11.5">45 分钟</text>
+    <line x1="24" y1="312" x2="440" y2="312" stroke="#242429"/>
+    <text x="42" y="334" fill="#f4f4f5" font-size="12" font-weight="500">原生原地压缩（桌面助手）</text>
+    <text x="42" y="347" fill="#8e8e98" font-size="10">热缓存达上限时在回合结束自动原地执行 /compact</text>
+    <rect x="386" y="322" width="36" height="20" rx="10" fill="#3b82f6"/>
+    <circle cx="412" cy="332" r="8" fill="#ffffff"/>
 
-    <text x="274" y="314" fill="#8e8e98" font-size="11.5">最小</text>
-    <rect x="306" y="299" width="54" height="22" rx="6" fill="#09090b" stroke="#242429"/>
-    <text x="333" y="314" text-anchor="middle" fill="#f4f4f5" font-size="11.5">100K</text>
+    <line x1="24" y1="356" x2="440" y2="356" stroke="#242429"/>
+    <text x="42" y="380" fill="#8e8e98" font-size="11">上限</text>
+    <rect x="70" y="366" width="46" height="20" rx="5" fill="#09090b" stroke="#242429"/>
+    <text x="93" y="380" text-anchor="middle" fill="#f4f4f5" font-size="11">300K</text>
 
-    <line x1="452" y1="28" x2="452" y2="336" stroke="#1e1e23"/>
+    <text x="128" y="380" fill="#8e8e98" font-size="11">空闲</text>
+    <rect x="156" y="366" width="46" height="20" rx="5" fill="#09090b" stroke="#242429"/>
+    <text x="179" y="380" text-anchor="middle" fill="#f4f4f5" font-size="11">45 分</text>
 
-    <text x="478" y="42" fill="#8e8e98" font-size="12" font-weight="500">旧窗内联提示条（拦截于模型调用前 · 原窗 0 消耗）</text>
+    <text x="214" y="380" fill="#8e8e98" font-size="11">最小</text>
+    <rect x="242" y="366" width="46" height="20" rx="5" fill="#09090b" stroke="#242429"/>
+    <text x="265" y="380" text-anchor="middle" fill="#f4f4f5" font-size="11">100K</text>
 
-    <rect x="478" y="58" width="354" height="94" rx="12" fill="#111114" stroke="#242429"/>
-    <text x="498" y="88" fill="#8e8e98" font-size="11.5">动态上下文 · 上下文已达 312K，已自动续接至新会话</text>
-    <text x="498" y="124" fill="#60a5fa" font-size="16" font-weight="700" text-decoration="underline">权限模块重构（续） →</text>
+    <text x="300" y="380" fill="#8e8e98" font-size="11">旧窗</text>
+    <rect x="328" y="366" width="94" height="20" rx="5" fill="#09090b" stroke="#242429"/>
+    <text x="375" y="380" text-anchor="middle" fill="#f4f4f5" font-size="11">自动归档</text>
 
-    <rect x="478" y="168" width="354" height="94" rx="12" fill="#111114" stroke="#242429"/>
-    <text x="498" y="198" fill="#8e8e98" font-size="11.5">动态上下文 · 空闲 52 分钟，已自动续接至新会话</text>
-    <text x="498" y="234" fill="#60a5fa" font-size="16" font-weight="700" text-decoration="underline">构建流水线排查（续） →</text>
+    <line x1="462" y1="24" x2="462" y2="396" stroke="#1e1e23"/>
 
-    <rect x="478" y="278" width="354" height="58" rx="12" fill="#111114" stroke="#242429"/>
-    <text x="498" y="303" fill="#f4f4f5" font-size="12" font-weight="500">本地零 Token 摘要 · 严格继承原项目与当前模型</text>
-    <text x="498" y="322" fill="#8e8e98" font-size="11">忽略链接继续在旧窗发消息即视为留守，绝不重复建窗</text>
+    <text x="484" y="38" fill="#8e8e98" font-size="12" font-weight="500">对话内提示卡片 · 冷缓存原窗 0 消耗</text>
+
+    <rect x="484" y="54" width="412" height="90" rx="10" fill="#111114" stroke="#242429"/>
+    <rect x="484" y="54" width="3.5" height="90" rx="1.75" fill="#22c55e"/>
+    <text x="502" y="79" fill="#f4f4f5" font-size="12" font-weight="600">动态上下文 · 已完成原地压缩（上下文已达 333K）</text>
+    <text x="502" y="100" fill="#a1a1aa" font-size="11">已于上一轮结束后自动执行原生 /compact，精简上下文继续</text>
+    <text x="502" y="122" fill="#71717a" font-size="10.5">不跳新窗 · 保留活运行态 · 不碰剪贴板</text>
+
+    <rect x="484" y="156" width="412" height="88" rx="10" fill="#111114" stroke="#242429"/>
+    <rect x="484" y="156" width="3.5" height="88" rx="1.75" fill="#22c55e"/>
+    <text x="502" y="181" fill="#f4f4f5" font-size="12" font-weight="600">动态上下文 · 已自动续接至新会话（空闲 49 分钟）</text>
+    <text x="502" y="201" fill="#a1a1aa" font-size="11">按原生 @会话 引用接力，0 额外总结模型调用</text>
+    <text x="502" y="226" fill="#60a5fa" font-size="14" font-weight="700" text-decoration="underline">接口网关重构（续） →</text>
+
+    <rect x="484" y="256" width="412" height="82" rx="10" fill="#111114" stroke="#242429"/>
+    <rect x="484" y="256" width="3.5" height="82" rx="1.75" fill="#3b82f6"/>
+    <text x="502" y="280" fill="#f4f4f5" font-size="12" font-weight="600">动态上下文 · 已接续前序会话</text>
+    <text x="502" y="300" fill="#a1a1aa" font-size="11">原会话已自动归档保留，侧边栏不堆积</text>
+    <text x="502" y="321" fill="#60a5fa" font-size="11.5" font-weight="500">原会话直达：第 1 段 · 第 2 段 · ... · 打开完整拼接历史 →</text>
+
+    <rect x="484" y="350" width="412" height="46" rx="10" fill="#0d1912" stroke="#1e3a2a"/>
+    <text x="502" y="369" fill="#86efac" font-size="10.5" font-weight="500">真实开发账本实测 · 17 次触发 · 907 步</text>
+    <text x="502" y="386" fill="#f4f4f5" font-size="11.5" font-weight="600">95.5% 缓存命中率 · 净省 25.0M 等效输入 Token（53.7%）</text>
   </g>
 </svg>

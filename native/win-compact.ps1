@@ -569,7 +569,7 @@ function Notify-Complete {
   if ([string]::IsNullOrWhiteSpace($Job.bridgeUrl) -or [string]::IsNullOrWhiteSpace($Job.bridgeToken)) { return }
   try {
     $headers = @{
-      'Content-Type' = 'application/json'
+      'Content-Type' = 'application/json; charset=utf-8'
       'X-Bridge-Token' = $Job.bridgeToken
     }
     $body = (@{
@@ -584,7 +584,8 @@ function Notify-Complete {
       checkpointStepIndex = $CheckpointStepIndex
       baselineCheckpointCount = $BaselineCheckpointCount
     } | ConvertTo-Json -Compress)
-    Invoke-RestMethod -Uri $Job.bridgeUrl -Method Post -Headers $headers -Body $body -TimeoutSec 5 | Out-Null
+    $bodyBytes = [System.Text.Encoding]::UTF8.GetBytes($body)
+    Invoke-RestMethod -Uri $Job.bridgeUrl -Method Post -Headers $headers -Body $bodyBytes -TimeoutSec 5 | Out-Null
   } catch {}
 }
 

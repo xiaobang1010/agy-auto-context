@@ -3,7 +3,7 @@
   "displayName": "Dynamic Context",
   "version": "1.0.0",
   "logo": "assets/logo.svg",
-  "description": "Automatically continues long or cold-cache conversations in a fresh session with a compact local handoff summary and live cache metrics.",
+  "description": "Keep Antigravity context lean across hot and cold caches with turn-end native /compact, zero-token @conversation handoff, stitched history, and live token savings.",
   "repository": "https://github.com/xiaobang1010/agy-auto-context",
   "suggestedPrompts": [
     "Show my current Dynamic Context cache status and token savings",
