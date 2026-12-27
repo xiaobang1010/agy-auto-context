@@ -22,11 +22,13 @@ import {
 import { detectLocale, formatTitleCont, normalizeLocale } from './i18n.mjs';
 import {
   appendLedgerEntry,
+  clearInPlaceCompactPending,
   clearInPlaceCompacting,
   clearPendingCleanup,
   computeSavingsSummary,
   freezeConversationLedgerMetrics,
   loadState,
+  markInPlaceCompactPending,
   markInPlaceCompacting,
   markInternalHelper,
   recordHandoffState,
@@ -42,6 +44,7 @@ import {
   resolveSafeTranscriptPath,
   writeJsonAtomic,
 } from './paths.mjs';
+import { hasPendingSentCompact } from './policy.mjs';
 import { analyzeEntries, analyzeTranscript, parseTranscriptEntries } from './transcript.mjs';
 import { renderAuxPaneHtml } from './ui.mjs';
 
@@ -51,6 +54,47 @@ const MAX_HANDOFF_BODY_BYTES = 256 * 1024;
 const PENDING_COMPACT_TTL_MS = 30 * 60 * 1000;
 const DEFAULT_PENDING_POLL_MS = 4000;
 const QUEUEABLE_PREFLIGHT_REASONS = new Set(['conversation_mismatch', 'window_minimized', 'composer_not_empty']);
+
+export async function hasActiveDescendantConversation(lsClient, rootConversationId, { maxDepth = 4, maxChecks = 24 } = {}) {
+  if (!rootConversationId || typeof lsClient?.listConversations !== 'function') return false;
+  const visited = new Set([rootConversationId]);
+  const queue = [{ id: rootConversationId, depth: 0 }];
+  let checks = 0;
+
+  while (queue.length > 0 && checks < maxChecks) {
+    const { id, depth } = queue.shift();
+    if (depth >= maxDepth) continue;
+    let pageToken = '';
+    for (let page = 0; page < 3 && checks < maxChecks; page += 1) {
+      checks += 1;
+      let resp = null;
+      try {
+        resp = await lsClient.listConversations({
+          parentConversationId: id,
+          pageSize: 50,
+          pageToken: pageToken || undefined,
+        });
+      } catch {
+        return false;
+      }
+      const list = Array.isArray(resp?.conversations) ? resp.conversations : [];
+      for (const child of list) {
+        const runState = typeof child?.state?.runState === 'string' ? child.state.runState : '';
+        if (runState && runState !== 'RUN_STATE_IDLE') {
+          return true;
+        }
+        const childId = typeof child?.id === 'string' ? child.id : '';
+        if (childId && !visited.has(childId) && depth + 1 < maxDepth) {
+          visited.add(childId);
+          queue.push({ id: childId, depth: depth + 1 });
+        }
+      }
+      pageToken = typeof resp?.nextPageToken === 'string' ? resp.nextPageToken : '';
+      if (!pageToken) break;
+    }
+  }
+  return false;
+}
 
 function normalizeWindowTitle(text) {
   return String(text || '')
@@ -493,6 +537,7 @@ export function createSidecarServer({
   pendingPollIntervalMs = DEFAULT_PENDING_POLL_MS,
 } = {}) {
   const cleanupInFlight = new Set();
+  const inPlaceCompactInFlight = new Set();
   const pendingTurnEndCompacts = new Map();
   let pendingWatchTimer = null;
   let pendingFlushInFlight = false;
@@ -563,6 +608,9 @@ export function createSidecarServer({
           continue;
         }
 
+        if (inPlaceCompactInFlight.has(item.conversationId)) {
+          continue;
+        }
         const compactingAt = Number(state.inPlaceCompacting?.[item.conversationId]) || 0;
         if (compactingAt > 0 && (now - compactingAt) < 180000) {
           continue;
@@ -579,6 +627,10 @@ export function createSidecarServer({
           pendingTurnEndCompacts.delete(item.conversationId);
           continue;
         }
+        if (hasPendingSentCompact({ state, conversationId: item.conversationId, checkpointCount: metrics.checkpointCount, nowMs: now })) {
+          pendingTurnEndCompacts.delete(item.conversationId);
+          continue;
+        }
         if (metrics.idleMinutes >= Number(config.coldIdleMinutes) || metrics.contextTokens < hotLimitTokens) {
           pendingTurnEndCompacts.delete(item.conversationId);
           continue;
@@ -589,6 +641,9 @@ export function createSidecarServer({
           conv = await lsClient.getConversation(item.conversationId);
         } catch {}
         if (conv?.state?.runState && conv.state.runState !== 'RUN_STATE_IDLE') {
+          continue;
+        }
+        if (await hasActiveDescendantConversation(lsClient, item.conversationId)) {
           continue;
         }
         const expectedTitle = deriveRawTitle(conv) || item.expectedTitle;
@@ -907,6 +962,16 @@ export function createSidecarServer({
         }
 
         const state = loadState(pluginDataDir);
+        if (inPlaceCompactInFlight.has(conversationId)) {
+          sendJson(res, 200, { ok: false, fallback: false, queued: false, reason: 'in_place_compacting' });
+          return;
+        }
+        const compactingAt = Number(state.inPlaceCompacting?.[conversationId]) || 0;
+        if (compactingAt > 0 && (Date.now() - compactingAt) < 180000) {
+          sendJson(res, 200, { ok: false, fallback: false, queued: false, reason: 'in_place_compacting' });
+          return;
+        }
+
         const resolvedLocale = detectLocale({
           configLanguage: config.language,
           detectedLocale: normalizeLocale(typeof body.locale === 'string' ? body.locale : '') || state.detectedLocale,
@@ -914,34 +979,66 @@ export function createSidecarServer({
           textSample: typeof body.currentUserInput === 'string' ? body.currentUserInput : '',
         });
 
-        let conv = null;
+        inPlaceCompactInFlight.add(conversationId);
         try {
-          conv = await lsClient.getConversation(conversationId);
-        } catch {}
-        const expectedTitle = deriveRawTitle(conv);
+          const safeTxPath = resolveSafeTranscriptPath({
+            conversationId,
+            explicitPath: typeof body.transcriptPath === 'string' ? body.transcriptPath : '',
+            env,
+          });
+          const txEntries = safeTxPath ? parseTranscriptEntries(safeTxPath) : [];
+          const baselineCheckpointCount = txEntries.length > 0
+            ? analyzeEntries(txEntries).checkpointCount
+            : 0;
 
-        const origin = body.origin === 'stop' || body.origin === 'post_invocation'
-          ? body.origin
-          : 'pre_invocation';
-        const isTurnEnd = origin === 'stop' || origin === 'post_invocation';
+          if (hasPendingSentCompact({
+            state,
+            conversationId,
+            checkpointCount: baselineCheckpointCount,
+            nowMs: Date.now(),
+          })) {
+            sendJson(res, 200, { ok: false, fallback: false, queued: false, reason: 'compact_already_sent' });
+            return;
+          }
 
-        const safeTxPath = resolveSafeTranscriptPath({
-          conversationId,
-          explicitPath: typeof body.transcriptPath === 'string' ? body.transcriptPath : '',
-          env,
-        });
-        const txEntries = safeTxPath ? parseTranscriptEntries(safeTxPath) : [];
-        const baselineCheckpointCount = txEntries.length > 0
-          ? analyzeEntries(txEntries).checkpointCount
-          : 0;
+          if (await hasActiveDescendantConversation(lsClient, conversationId)) {
+            sendJson(res, 200, { ok: false, fallback: false, queued: false, reason: 'active_subagent' });
+            return;
+          }
 
-        const pre = await desktopCompact.preflight(expectedTitle);
-        if (!pre?.ok) {
-          const detail = pre?.reason === 'conversation_mismatch'
-            ? `conversation_mismatch (expected="${expectedTitle}", label="${pre?.conversationLabel || ''}", win="${pre?.windowTitle || ''}")`
-            : (pre?.reason || 'preflight_failed');
-          const queued = Boolean(isTurnEnd && QUEUEABLE_PREFLIGHT_REASONS.has(pre?.reason || ''));
-          if (queued) {
+          let conv = null;
+          try {
+            conv = await lsClient.getConversation(conversationId);
+          } catch {}
+          const expectedTitle = deriveRawTitle(conv);
+
+          const origin = body.origin === 'stop' || body.origin === 'post_invocation'
+            ? body.origin
+            : 'pre_invocation';
+          const isTurnEnd = origin === 'stop' || origin === 'post_invocation';
+
+          const pre = await desktopCompact.preflight(expectedTitle);
+          if (!pre?.ok) {
+            const detail = pre?.reason === 'conversation_mismatch'
+              ? `conversation_mismatch (expected="${expectedTitle}", label="${pre?.conversationLabel || ''}", win="${pre?.windowTitle || ''}")`
+              : (pre?.reason || 'preflight_failed');
+            const queued = Boolean(isTurnEnd && QUEUEABLE_PREFLIGHT_REASONS.has(pre?.reason || ''));
+            if (queued) {
+              queuePendingTurnEndCompact({
+                conversationId,
+                expectedTitle,
+                transcriptPath: safeTxPath || '',
+                contextTokens: Number(body.contextTokens) || 0,
+                idleMinutes: Number(body.idleMinutes) || 0,
+                locale: resolvedLocale,
+                baselineEntries: txEntries.length,
+                queuedAt: Date.now(),
+              });
+            }
+            sendJson(res, 200, { ok: false, fallback: true, queued, reason: detail });
+            return;
+          }
+          if (isTurnEnd && pre.composerEmpty === false) {
             queuePendingTurnEndCompact({
               conversationId,
               expectedTitle,
@@ -952,70 +1049,58 @@ export function createSidecarServer({
               baselineEntries: txEntries.length,
               queuedAt: Date.now(),
             });
+            sendJson(res, 200, { ok: false, fallback: true, queued: true, reason: 'composer_not_empty' });
+            return;
           }
-          sendJson(res, 200, { ok: false, fallback: true, queued, reason: detail });
-          return;
-        }
-        if (isTurnEnd && pre.composerEmpty === false) {
-          queuePendingTurnEndCompact({
+
+          const addr = server.address();
+          const boundPort = typeof addr === 'object' && addr ? addr.port : 0;
+
+          pendingTurnEndCompacts.delete(conversationId);
+          markInPlaceCompacting(pluginDataDir, conversationId);
+          const launched = desktopCompact.launch({
             conversationId,
             expectedTitle,
             transcriptPath: safeTxPath || '',
+            lsAddress: env.ANTIGRAVITY_LS_ADDRESS || '',
+            csrfToken: env.ANTIGRAVITY_CSRF_TOKEN || '',
+            currentUserInput: isTurnEnd ? '' : (typeof body.currentUserInput === 'string' ? body.currentUserInput : ''),
+            attachmentPaths: isTurnEnd
+              ? []
+              : (Array.isArray(body.attachmentPaths)
+                ? body.attachmentPaths.filter((p) => typeof p === 'string' && p.trim())
+                : []),
+            baselineCheckpointCount,
+            triggerType: body.triggerType === 'cold' ? 'cold' : 'hot',
+            origin,
             contextTokens: Number(body.contextTokens) || 0,
             idleMinutes: Number(body.idleMinutes) || 0,
-            locale: resolvedLocale,
-            baselineEntries: txEntries.length,
-            queuedAt: Date.now(),
+            logPath: join(pluginDataDir, 'desktop-compact.log'),
+            bridgeUrl: boundPort > 0 ? `http://${BIND_HOST}:${boundPort}/_internal/in-place-compact-complete` : '',
+            bridgeToken,
+          }, {
+            onExit: () => {
+              clearInPlaceCompacting(pluginDataDir, conversationId);
+              pendingTurnEndCompacts.delete(conversationId);
+            },
           });
-          sendJson(res, 200, { ok: false, fallback: true, queued: true, reason: 'composer_not_empty' });
-          return;
-        }
 
-        const addr = server.address();
-        const boundPort = typeof addr === 'object' && addr ? addr.port : 0;
-
-        pendingTurnEndCompacts.delete(conversationId);
-        markInPlaceCompacting(pluginDataDir, conversationId);
-        const launched = desktopCompact.launch({
-          conversationId,
-          expectedTitle,
-          transcriptPath: safeTxPath || '',
-          lsAddress: env.ANTIGRAVITY_LS_ADDRESS || '',
-          csrfToken: env.ANTIGRAVITY_CSRF_TOKEN || '',
-          currentUserInput: isTurnEnd ? '' : (typeof body.currentUserInput === 'string' ? body.currentUserInput : ''),
-          attachmentPaths: isTurnEnd
-            ? []
-            : (Array.isArray(body.attachmentPaths)
-              ? body.attachmentPaths.filter((p) => typeof p === 'string' && p.trim())
-              : []),
-          baselineCheckpointCount,
-          triggerType: body.triggerType === 'cold' ? 'cold' : 'hot',
-          origin,
-          contextTokens: Number(body.contextTokens) || 0,
-          idleMinutes: Number(body.idleMinutes) || 0,
-          logPath: join(pluginDataDir, 'desktop-compact.log'),
-          bridgeUrl: boundPort > 0 ? `http://${BIND_HOST}:${boundPort}/_internal/in-place-compact-complete` : '',
-          bridgeToken,
-        }, {
-          onExit: () => {
+          if (!launched?.ok) {
             clearInPlaceCompacting(pluginDataDir, conversationId);
-        pendingTurnEndCompacts.delete(conversationId);
-          },
-        });
+            pendingTurnEndCompacts.delete(conversationId);
+            sendJson(res, 200, { ok: false, fallback: true, reason: launched?.reason || 'launch_failed' });
+            return;
+          }
 
-        if (!launched?.ok) {
-          clearInPlaceCompacting(pluginDataDir, conversationId);
-        pendingTurnEndCompacts.delete(conversationId);
-          sendJson(res, 200, { ok: false, fallback: true, reason: launched?.reason || 'launch_failed' });
-          return;
+          sendJson(res, 200, {
+            ok: true,
+            mode: 'in_place',
+            pid: launched.pid || 0,
+            locale: resolvedLocale,
+          });
+        } finally {
+          inPlaceCompactInFlight.delete(conversationId);
         }
-
-        sendJson(res, 200, {
-          ok: true,
-          mode: 'in_place',
-          pid: launched.pid || 0,
-          locale: resolvedLocale,
-        });
       } catch (err) {
         const status = err.statusCode || 502;
         sendJson(res, status, { error: err.message });
@@ -1038,6 +1123,7 @@ export function createSidecarServer({
         clearInPlaceCompacting(pluginDataDir, conversationId);
         pendingTurnEndCompacts.delete(conversationId);
         if (body.ok === true) {
+          clearInPlaceCompactPending(pluginDataDir, conversationId);
           const title = typeof body.title === 'string' ? body.title : '';
           const cpStepIndex = Number.isFinite(Number(body.checkpointStepIndex)) ? Number(body.checkpointStepIndex) : 0;
           let cpCost = 0;
@@ -1062,6 +1148,10 @@ export function createSidecarServer({
             oldTitle: title,
             newTitle: title,
             createdAt: Date.now(),
+          });
+        } else if (body.reason === 'compact_not_started' || body.reason === 'compact_timeout') {
+          markInPlaceCompactPending(pluginDataDir, conversationId, {
+            baselineCheckpointCount: Number(body.baselineCheckpointCount) || 0,
           });
         }
         sendJson(res, 200, { ok: true });

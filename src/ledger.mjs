@@ -91,6 +91,7 @@ export function loadState(pluginDataDir) {
     cleanedUp: safe.cleanedUp && typeof safe.cleanedUp === 'object' ? safe.cleanedUp : {},
     internalHelpers: safe.internalHelpers && typeof safe.internalHelpers === 'object' ? safe.internalHelpers : {},
     inPlaceCompacting: safe.inPlaceCompacting && typeof safe.inPlaceCompacting === 'object' ? safe.inPlaceCompacting : {},
+    inPlaceCompactPending: safe.inPlaceCompactPending && typeof safe.inPlaceCompactPending === 'object' ? safe.inPlaceCompactPending : {},
     historyNavInjected: safe.historyNavInjected && typeof safe.historyNavInjected === 'object' ? safe.historyNavInjected : {},
     detectedLocale: typeof safe.detectedLocale === 'string' ? safe.detectedLocale : '',
   };
@@ -200,6 +201,31 @@ export function clearInPlaceCompacting(pluginDataDir, conversationId) {
   const state = loadState(pluginDataDir);
   if (Object.prototype.hasOwnProperty.call(state.inPlaceCompacting, conversationId)) {
     delete state.inPlaceCompacting[conversationId];
+    writeJsonAtomic(statePath(pluginDataDir), state);
+  }
+  return state;
+}
+
+export function markInPlaceCompactPending(pluginDataDir, conversationId, { baselineCheckpointCount = 0, nowMs = Date.now() } = {}) {
+  if (!conversationId) return loadState(pluginDataDir);
+  const state = loadState(pluginDataDir);
+  state.inPlaceCompactPending[conversationId] = {
+    sentAt: nowMs,
+    baselineCheckpointCount: Math.max(0, Number(baselineCheckpointCount) || 0),
+  };
+  const cutoff = nowMs - 30 * 60000;
+  for (const [id, item] of Object.entries(state.inPlaceCompactPending)) {
+    if (Number(item?.sentAt || 0) < cutoff) delete state.inPlaceCompactPending[id];
+  }
+  writeJsonAtomic(statePath(pluginDataDir), state);
+  return state;
+}
+
+export function clearInPlaceCompactPending(pluginDataDir, conversationId) {
+  if (!conversationId) return loadState(pluginDataDir);
+  const state = loadState(pluginDataDir);
+  if (Object.prototype.hasOwnProperty.call(state.inPlaceCompactPending, conversationId)) {
+    delete state.inPlaceCompactPending[conversationId];
     writeJsonAtomic(statePath(pluginDataDir), state);
   }
   return state;

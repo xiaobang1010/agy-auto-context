@@ -9,7 +9,7 @@ import { launchNativeCompact } from '../src/desktop_compact.mjs';
 import { runPreInvocationHook } from '../src/hook.mjs';
 import { loadState } from '../src/ledger.mjs';
 import { runPostInvocationHook } from '../src/post_hook.mjs';
-import { bridgeInfoPath, startSidecar } from '../src/sidecar.mjs';
+import { bridgeInfoPath, hasActiveDescendantConversation, startSidecar } from '../src/sidecar.mjs';
 import { runStopHook } from '../src/stop_hook.mjs';
 
 const EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
@@ -869,6 +869,218 @@ test('handoff: inherits pinned, starred, and group annotations and fails open on
         annotations: { pinned: true },
       },
     ]);
+  } finally {
+    await handle.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('in-place compact: skips active subagents, deduplicates compact_not_started, and serializes concurrent requests', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'dynctx-dedup-'));
+  const appData = join(root, 'appdata');
+  const pluginData = join(root, 'pdata');
+  const convId = '77777777-aaaa-bbbb-cccc-111111111111';
+  const childId = '77777777-aaaa-bbbb-cccc-222222222222';
+  const grandChildId = '77777777-aaaa-bbbb-cccc-333333333333';
+  const nowMs = Date.now();
+  const txPath = writeSampleTranscript(appData, convId, {
+    contextInput: 10000,
+    cacheRead: 310000,
+    tsIso: new Date(nowMs - 10000).toISOString(),
+    model: 'gemini-4-neon-high',
+  });
+
+  const env = { ANTIGRAVITY_APP_DATA_DIR: appData, PLUGIN_DATA: pluginData };
+  saveConfig(pluginData, { nativeCompact: true, compactionModel: 'local', oldSessionAction: 'keep' });
+
+  let childState = 'RUN_STATE_RUNNING';
+  let grandChildState = 'RUN_STATE_IDLE';
+  let preflightDelayMs = 0;
+  const launchedJobs = [];
+
+  const mockLsClient = {
+    async getConversation(id) {
+      return {
+        id,
+        metadata: { projectId: 'p1' },
+        annotations: { title: 'DarwinADE Dev' },
+        state: { runState: 'RUN_STATE_IDLE' },
+      };
+    },
+    async listConversations({ parentConversationId }) {
+      if (parentConversationId === convId) {
+        return {
+          conversations: [{ id: childId, state: { runState: childState } }],
+          nextPageToken: '',
+        };
+      }
+      if (parentConversationId === childId) {
+        return {
+          conversations: [{ id: grandChildId, state: { runState: grandChildState } }],
+          nextPageToken: '',
+        };
+      }
+      return { conversations: [], nextPageToken: '' };
+    },
+  };
+
+  const mockDriver = {
+    isSupported: () => true,
+    listActiveTitles: async () => ({ ok: true, titles: ['DarwinADE Dev'] }),
+    preflight: async () => {
+      if (preflightDelayMs > 0) await new Promise((r) => setTimeout(r, preflightDelayMs));
+      return { ok: true, composerEmpty: true, windowTitle: 'DarwinADE Dev' };
+    },
+    launch: (job) => {
+      launchedJobs.push(job);
+      return { ok: true, pid: 54321 };
+    },
+  };
+
+  const handle = await startSidecar({
+    port: 0,
+    uiToken: 'ui-dedup-tok',
+    pluginDataDir: pluginData,
+    lsClient: mockLsClient,
+    env,
+    desktopCompact: mockDriver,
+    pendingPollIntervalMs: 0,
+    registerSignals: false,
+  });
+
+  try {
+    assert.equal(await hasActiveDescendantConversation(mockLsClient, convId), true);
+    const blockedDirect = await runPostInvocationHook({
+      stdinPayload: { conversationId: convId, rootConversationId: convId, transcriptPath: txPath },
+      env,
+      nowMs,
+    });
+    assert.deepEqual(blockedDirect, {});
+    assert.equal(launchedJobs.length, 0);
+
+    childState = 'RUN_STATE_IDLE';
+    grandChildState = 'RUN_STATE_RUNNING';
+    assert.equal(await hasActiveDescendantConversation(mockLsClient, convId), true);
+    const blockedGrand = await runPostInvocationHook({
+      stdinPayload: { conversationId: convId, rootConversationId: convId, transcriptPath: txPath },
+      env,
+      nowMs: nowMs + 1000,
+    });
+    assert.deepEqual(blockedGrand, {});
+    assert.equal(launchedJobs.length, 0);
+
+    grandChildState = 'RUN_STATE_IDLE';
+    assert.equal(await hasActiveDescendantConversation(mockLsClient, convId), false);
+
+    preflightDelayMs = 80;
+    const [racePost, raceStop] = await Promise.all([
+      runPostInvocationHook({
+        stdinPayload: { conversationId: convId, rootConversationId: convId, transcriptPath: txPath },
+        env,
+        nowMs: nowMs + 2000,
+      }),
+      runStopHook({
+        stdinPayload: {
+          conversationId: convId,
+          rootConversationId: convId,
+          terminationReason: 'NO_TOOL_CALL',
+          fullyIdle: true,
+          transcriptPath: txPath,
+        },
+        env,
+        nowMs: nowMs + 2000,
+      }),
+    ]);
+    preflightDelayMs = 0;
+    assert.equal(launchedJobs.length, 1);
+    assert.equal(Boolean(racePost.injectSteps?.length) || Object.keys(raceStop).length === 0, true);
+
+    const abortRes = await fetch(launchedJobs[0].bridgeUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Bridge-Token': launchedJobs[0].bridgeToken,
+      },
+      body: JSON.stringify({
+        conversationId: convId,
+        ok: false,
+        reason: 'compact_not_started',
+        baselineCheckpointCount: 0,
+      }),
+    });
+    assert.equal(abortRes.status, 200);
+    const stateAfterAbort = loadState(pluginData);
+    assert.equal(stateAfterAbort.inPlaceCompacting[convId], undefined);
+    assert.equal(stateAfterAbort.inPlaceCompactPending[convId]?.baselineCheckpointCount, 0);
+
+    const dupPost = await runPostInvocationHook({
+      stdinPayload: { conversationId: convId, rootConversationId: convId, transcriptPath: txPath },
+      env,
+      nowMs: nowMs + 60000,
+    });
+    assert.deepEqual(dupPost, {});
+    const dupStop = await runStopHook({
+      stdinPayload: {
+        conversationId: convId,
+        rootConversationId: convId,
+        terminationReason: 'NO_TOOL_CALL',
+        fullyIdle: true,
+        transcriptPath: txPath,
+      },
+      env,
+      nowMs: nowMs + 61000,
+    });
+    assert.deepEqual(dupStop, {});
+    assert.equal(launchedJobs.length, 1);
+
+    writeFileSync(
+      txPath,
+      `${readFileSync(txPath, 'utf-8')}${[
+        JSON.stringify({
+          step_index: 2,
+          type: 'CHECKPOINT',
+          status: 'DONE',
+          created_at: new Date(nowMs + 70000).toISOString(),
+          input_tokens: 3000,
+          cache_read_tokens: 310000,
+          output_tokens: 2000,
+        }),
+        JSON.stringify({
+          step_index: 3,
+          type: 'PLANNER_RESPONSE',
+          created_at: new Date(nowMs + 120000).toISOString(),
+          model: 'gemini-4-neon-high',
+          input_tokens: 15000,
+          cache_read_tokens: 305000,
+          output_tokens: 400,
+        }),
+      ].join('\n')}\n`,
+      'utf-8',
+    );
+
+    const afterNewCp = await runPostInvocationHook({
+      stdinPayload: { conversationId: convId, rootConversationId: convId, transcriptPath: txPath },
+      env,
+      nowMs: nowMs + 130000,
+    });
+    assert.equal(afterNewCp.injectSteps?.length, 1);
+    assert.equal(launchedJobs.length, 2);
+
+    const preAbortRes = await fetch(launchedJobs[1].bridgeUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Bridge-Token': launchedJobs[1].bridgeToken,
+      },
+      body: JSON.stringify({
+        conversationId: convId,
+        ok: false,
+        reason: 'active_subagent',
+        baselineCheckpointCount: 1,
+      }),
+    });
+    assert.equal(preAbortRes.status, 200);
+    assert.equal(loadState(pluginData).inPlaceCompactPending[convId]?.baselineCheckpointCount, 0);
   } finally {
     await handle.close();
     rmSync(root, { recursive: true, force: true });
