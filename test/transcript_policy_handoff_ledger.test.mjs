@@ -61,6 +61,32 @@ test('transcript: extracts context tokens, cache hit rate, attachment state, and
   assert.equal(resolveEffectiveModel({ stdinModelName: 'auto', lastTranscriptModel: 'gemini-4-neon-high' }), 'gemini-4-neon-high');
   assert.equal(resolveEffectiveModel({ stdinModelName: 'gemini-3.5-flash', lastTranscriptModel: 'gemini-4-neon-high' }), 'gemini-3.5-flash');
   assert.equal(resolveEffectiveModel({ stdinModelName: 'auto', lastTranscriptModel: 'auto' }), '');
+
+  const t2 = t1 + 60000;
+  const postCheckpoint = analyzeEntries([
+    ...entries,
+    {
+      step_index: 3,
+      source: 'SYSTEM',
+      type: 'CHECKPOINT',
+      status: 'DONE',
+      created_at: new Date(t2).toISOString(),
+      input_tokens: 2500,
+      cache_read_tokens: 198000,
+      output_tokens: 4000,
+    },
+    {
+      step_index: 4,
+      type: 'USER_INPUT',
+      created_at: new Date(t2 + 5000).toISOString(),
+      content: '<USER_REQUEST>\nResend after checkpoint\n</USER_REQUEST>',
+    },
+  ], { nowMs: t2 + 10000 });
+  assert.equal(postCheckpoint.checkpointCount, 1);
+  assert.equal(postCheckpoint.lastCheckpointStepIndex, 3);
+  assert.equal(postCheckpoint.hasFreshCheckpoint, true);
+  assert.equal(postCheckpoint.contextTokens, 0);
+  assert.ok(postCheckpoint.idleMinutes < 1);
 });
 
 test('policy: evaluates isolation guards, hot/cold thresholds, and cold stay-in-place anchor', () => {
@@ -244,6 +270,20 @@ test('policy: evaluates isolation guards, hot/cold thresholds, and cold stay-in-
   );
 
   assert.equal(
+    evaluateHandoff({
+      conversationId: convId,
+      rootConversationId: convId,
+      invocationNum: 0,
+      lastUserInput: 'during compact',
+      config: DEFAULT_CONFIG,
+      metrics: { plannerStepCount: 3, contextTokens: 350000, lastAssistantTimestampMs: fiveMinAgo },
+      state: { ...emptyState, inPlaceCompacting: { [convId]: baseNow - 5000 } },
+      nowMs: baseNow,
+    }).reason,
+    'in_place_compacting',
+  );
+
+  assert.equal(
     shouldEmitFallbackReminder({
       conversationId: convId,
       lastAssistantTimestampMs: sixtyMinAgo,
@@ -253,6 +293,20 @@ test('policy: evaluates isolation guards, hot/cold thresholds, and cold stay-in-
     }),
     false,
   );
+  assert.equal(
+    evaluateHandoff({
+      conversationId: convId,
+      rootConversationId: convId,
+      invocationNum: 0,
+      lastUserInput: 'during compact',
+      config: DEFAULT_CONFIG,
+      metrics: { plannerStepCount: 3, contextTokens: 350000, lastAssistantTimestampMs: fiveMinAgo },
+      state: { ...emptyState, inPlaceCompacting: { [convId]: baseNow - 5000 } },
+      nowMs: baseNow,
+    }).reason,
+    'in_place_compacting',
+  );
+
   assert.equal(
     shouldEmitFallbackReminder({
       conversationId: convId,
@@ -575,6 +629,36 @@ test('ledger: computes cold/hot counterfactual savings, net loss, and zero-step 
     const st = loadState(dir);
     assert.equal(st.handedOff['old-2'].handedOffAt, 123456);
     assert.equal(st.handoffTargets['new-cold'].fromConversationId, 'old-2');
+
+    const inPlaceDir = mkdtempSync(join(tmpdir(), 'dynctx-inplace-ledger-'));
+    try {
+      appendLedgerEntry(inPlaceDir, {
+        oldConversationId: 'conv-in-place',
+        newConversationId: 'conv-in-place',
+        mode: 'in_place',
+        afterStepIndex: 20,
+        triggerType: 'hot',
+        oldContextTokens: 300000,
+        idleMinutes: 2,
+      });
+      const inPlaceSummary = computeSavingsSummary({
+        pluginDataDir: inPlaceDir,
+        readMetricsFn: () => ({
+          plannerSteps: [
+            { stepIndex: 18, inputTokens: 10000, cacheReadTokens: 290000 },
+            { stepIndex: 22, inputTokens: 20000, cacheReadTokens: 0 },
+            { stepIndex: 24, inputTokens: 2000, cacheReadTokens: 20000 },
+          ],
+        }),
+      });
+      assert.equal(inPlaceSummary.hasData, true);
+      assert.equal(inPlaceSummary.countedHandoffs, 1);
+      assert.equal(inPlaceSummary.totalBaseline, 60000);
+      assert.equal(inPlaceSummary.totalActual, 24000);
+      assert.equal(inPlaceSummary.savedTokens, 36000);
+    } finally {
+      rmSync(inPlaceDir, { recursive: true, force: true });
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -2,7 +2,12 @@ import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { loadConfig } from './config.mjs';
-import { detectLocale, formatFallbackNoticeMarkdown, formatNoticeMarkdown } from './i18n.mjs';
+import {
+  detectLocale,
+  formatFallbackNoticeMarkdown,
+  formatInPlaceNoticeMarkdown,
+  formatNoticeMarkdown,
+} from './i18n.mjs';
 import { loadState, recordReminderState } from './ledger.mjs';
 import { ensureDir, readJsonSafe, resolvePluginDataDir, resolveSafeTranscriptPath } from './paths.mjs';
 import { evaluateHandoff, shouldEmitFallbackReminder } from './policy.mjs';
@@ -10,6 +15,7 @@ import { bridgeInfoPath } from './sidecar.mjs';
 import { analyzeEntries, parseTranscriptEntries, resolveEffectiveModel } from './transcript.mjs';
 
 const BRIDGE_HANDOFF_TIMEOUT_MS = 85000;
+const BRIDGE_INPLACE_TIMEOUT_MS = 6500;
 const BRIDGE_CLEANUP_TIMEOUT_MS = 2500;
 
 function logHookError(pluginDataDir, message) {
@@ -138,6 +144,57 @@ export async function runPreInvocationHook({
         idleMinutes: decision.idleMinutes,
         nowMs,
       });
+    }
+
+    if (config.nativeCompact) {
+      try {
+        const inPlaceRes = await fetchImpl(`http://127.0.0.1:${bridge.port}/_internal/in-place-compact`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Bridge-Token': bridge.token,
+          },
+          body: JSON.stringify({
+            conversationId,
+            transcriptPath: transcriptPath || '',
+            triggerType: decision.triggerType,
+            contextTokens: decision.contextTokens,
+            idleMinutes: decision.idleMinutes,
+            currentUserInput: lastUserInput,
+            attachmentPaths,
+            locale,
+          }),
+          signal: AbortSignal.timeout(BRIDGE_INPLACE_TIMEOUT_MS),
+        });
+        const inPlaceData = await inPlaceRes.json().catch(() => null);
+        if (inPlaceRes.ok && inPlaceData?.ok && inPlaceData?.mode === 'in_place') {
+          const finalLocale = inPlaceData.locale || locale;
+          const notice = formatInPlaceNoticeMarkdown({
+            locale: finalLocale,
+            triggerType: decision.triggerType,
+            contextTokens: decision.contextTokens,
+            idleMinutes: decision.idleMinutes,
+          });
+          return {
+            terminationBehavior: 'terminate',
+            injectSteps: [
+              {
+                systemMessage: {
+                  systemMessage: '',
+                  metadata: {
+                    user_markdown: notice,
+                  },
+                },
+              },
+            ],
+          };
+        }
+        if (inPlaceData?.reason) {
+          logHookError(pluginDataDir, `in-place compact fallback for ${conversationId}: ${inPlaceData.reason}`);
+        }
+      } catch (err) {
+        logHookError(pluginDataDir, `in-place compact error for ${conversationId}: ${err?.message || err}`);
+      }
     }
 
     const effectiveModel = resolveEffectiveModel({

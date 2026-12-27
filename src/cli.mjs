@@ -90,6 +90,9 @@ export async function runCli({
     if (Object.prototype.hasOwnProperty.call(flags, 'enabled')) {
       patch.enabled = parseBoolFlag(flags.enabled);
     }
+    if (Object.prototype.hasOwnProperty.call(flags, 'native-compact')) {
+      patch.nativeCompact = parseBoolFlag(flags['native-compact']);
+    }
     if (Object.prototype.hasOwnProperty.call(flags, 'hot-max-k')) {
       patch.hotMaxContextK = Number(flags['hot-max-k']);
     }

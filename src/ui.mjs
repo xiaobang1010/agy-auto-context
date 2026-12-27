@@ -306,6 +306,14 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
 
     <div class="list-row">
       <div class="row-meta">
+        <div id="lbl-native-compact" class="row-title">${initialMsg.nativeCompact}</div>
+        <div id="desc-native-compact" class="row-desc">${initialMsg.nativeCompactDesc}</div>
+      </div>
+      <button id="btn-native-compact" class="toggle" type="button" role="switch" aria-checked="true" aria-label="${initialMsg.nativeCompact}"></button>
+    </div>
+
+    <div class="list-row">
+      <div class="row-meta">
         <div id="lbl-max" class="row-title">${initialMsg.maxContext}</div>
         <div id="desc-max" class="row-desc">${initialMsg.maxContextDesc}</div>
       </div>
@@ -396,6 +404,7 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
   let latestMsg = DICT.en;
   let lastConfig = {
     enabled: true,
+    nativeCompact: true,
     hotMaxContextK: 300,
     coldIdleMinutes: 45,
     coldMinContextK: 100,
@@ -432,6 +441,9 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     $('lbl-enabled').textContent = msg.autoContinue;
     $('desc-enabled').textContent = msg.autoContinueDesc;
     $('btn-enabled').setAttribute('aria-label', msg.autoContinue);
+    $('lbl-native-compact').textContent = msg.nativeCompact;
+    $('desc-native-compact').textContent = msg.nativeCompactDesc;
+    $('btn-native-compact').setAttribute('aria-label', msg.nativeCompact);
     $('lbl-max').textContent = msg.maxContext;
     $('desc-max').textContent = msg.maxContextDesc;
     $('lbl-idle-lim').textContent = msg.idleDuration;
@@ -486,6 +498,7 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     lastConfig = cfg;
 
     $('btn-enabled').setAttribute('aria-checked', cfg.enabled ? 'true' : 'false');
+    $('btn-native-compact').setAttribute('aria-checked', cfg.nativeCompact !== false ? 'true' : 'false');
     if (!editing) {
       $('in-max').value = String(cfg.hotMaxContextK);
       $('in-idle').value = String(cfg.coldIdleMinutes);
@@ -625,6 +638,12 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     const next = $('btn-enabled').getAttribute('aria-checked') !== 'true';
     $('btn-enabled').setAttribute('aria-checked', next ? 'true' : 'false');
     pushConfig({ enabled: next });
+  });
+
+  $('btn-native-compact').addEventListener('click', () => {
+    const next = $('btn-native-compact').getAttribute('aria-checked') !== 'true';
+    $('btn-native-compact').setAttribute('aria-checked', next ? 'true' : 'false');
+    pushConfig({ nativeCompact: next });
   });
 
   for (const id of ['in-max', 'in-idle', 'in-min']) {

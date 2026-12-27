@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { appendSegmentToChain, backupConversationAssets, readPriorHandoffSummary } from './chain.mjs';
 import { compactConversationWithModel } from './compactor.mjs';
 import { loadConfig, saveConfig } from './config.mjs';
+import { createDesktopCompactDriver } from './desktop_compact.mjs';
 import {
   buildContinuationPrompt,
   buildHandoffMarkdown,
@@ -14,10 +15,12 @@ import {
 import { detectLocale, formatTitleCont, normalizeLocale } from './i18n.mjs';
 import {
   appendLedgerEntry,
+  clearInPlaceCompacting,
   clearPendingCleanup,
   computeSavingsSummary,
   freezeConversationLedgerMetrics,
   loadState,
+  markInPlaceCompacting,
   markInternalHelper,
   recordHandoffState,
   saveDetectedLocale,
@@ -105,10 +108,14 @@ function extractBridgeToken(req) {
   return typeof fromHeader === 'string' ? fromHeader : '';
 }
 
-export function deriveOldTitle(conv) {
+export function deriveRawTitle(conv) {
   const explicit = typeof conv?.annotations?.title === 'string' ? conv.annotations.title.trim() : '';
   if (explicit) return explicit;
-  const summary = typeof conv?.state?.summary === 'string' ? conv.state.summary.replace(/\s+/g, ' ').trim() : '';
+  return typeof conv?.state?.summary === 'string' ? conv.state.summary.replace(/\s+/g, ' ').trim() : '';
+}
+
+export function deriveOldTitle(conv) {
+  const summary = deriveRawTitle(conv);
   if (!summary) return '';
   return summary.length > 48 ? `${summary.slice(0, 48).trim()}...` : summary;
 }
@@ -411,6 +418,7 @@ export function createSidecarServer({
   env = process.env,
   readMetricsFn = null,
   compactorOptions = {},
+  desktopCompact = createDesktopCompactDriver(),
 } = {}) {
   const cleanupInFlight = new Set();
 
@@ -505,6 +513,7 @@ export function createSidecarServer({
         current,
         savings,
         chainPath: chainPath && existsSync(chainPath) ? chainPath : '',
+        nativeCompactSupported: Boolean(desktopCompact?.isSupported?.()),
       });
       return;
     }
@@ -560,6 +569,135 @@ export function createSidecarServer({
       return;
     }
 
+    if (req.method === 'POST' && url.pathname === '/_internal/in-place-compact') {
+      if (!safeTokenEqual(bridgeToken, extractBridgeToken(req))) {
+        sendJson(res, 401, { error: 'unauthorized' });
+        return;
+      }
+      try {
+        const body = await readBodyJson(req, MAX_HANDOFF_BODY_BYTES);
+        const conversationId = typeof body.conversationId === 'string' ? body.conversationId.trim() : '';
+        if (!isValidConversationId(conversationId)) {
+          sendJson(res, 400, { error: 'invalid conversationId' });
+          return;
+        }
+        const config = loadConfig(pluginDataDir);
+        if (!config.nativeCompact) {
+          sendJson(res, 200, { ok: false, fallback: true, reason: 'disabled_by_config' });
+          return;
+        }
+        if (!desktopCompact || typeof desktopCompact.isSupported !== 'function' || !desktopCompact.isSupported()) {
+          sendJson(res, 200, { ok: false, fallback: true, reason: 'unsupported_platform' });
+          return;
+        }
+
+        const state = loadState(pluginDataDir);
+        const resolvedLocale = detectLocale({
+          configLanguage: config.language,
+          detectedLocale: normalizeLocale(typeof body.locale === 'string' ? body.locale : '') || state.detectedLocale,
+          env,
+          textSample: typeof body.currentUserInput === 'string' ? body.currentUserInput : '',
+        });
+
+        let conv = null;
+        try {
+          conv = await lsClient.getConversation(conversationId);
+        } catch {}
+        const expectedTitle = deriveRawTitle(conv);
+
+        const pre = await desktopCompact.preflight(expectedTitle);
+        if (!pre?.ok) {
+          sendJson(res, 200, { ok: false, fallback: true, reason: pre?.reason || 'preflight_failed' });
+          return;
+        }
+
+        const safeTxPath = resolveSafeTranscriptPath({
+          conversationId,
+          explicitPath: typeof body.transcriptPath === 'string' ? body.transcriptPath : '',
+          env,
+        });
+        const baselineCheckpointCount = safeTxPath
+          ? analyzeEntries(parseTranscriptEntries(safeTxPath)).checkpointCount
+          : 0;
+        const addr = server.address();
+        const boundPort = typeof addr === 'object' && addr ? addr.port : 0;
+
+        markInPlaceCompacting(pluginDataDir, conversationId);
+        const launched = desktopCompact.launch({
+          conversationId,
+          expectedTitle,
+          transcriptPath: safeTxPath || '',
+          lsAddress: env.ANTIGRAVITY_LS_ADDRESS || '',
+          csrfToken: env.ANTIGRAVITY_CSRF_TOKEN || '',
+          currentUserInput: typeof body.currentUserInput === 'string' ? body.currentUserInput : '',
+          attachmentPaths: Array.isArray(body.attachmentPaths)
+            ? body.attachmentPaths.filter((p) => typeof p === 'string' && p.trim())
+            : [],
+          baselineCheckpointCount,
+          triggerType: body.triggerType === 'cold' ? 'cold' : 'hot',
+          contextTokens: Number(body.contextTokens) || 0,
+          idleMinutes: Number(body.idleMinutes) || 0,
+          logPath: join(pluginDataDir, 'desktop-compact.log'),
+          bridgeUrl: boundPort > 0 ? `http://${BIND_HOST}:${boundPort}/_internal/in-place-compact-complete` : '',
+          bridgeToken,
+        });
+
+        if (!launched?.ok) {
+          clearInPlaceCompacting(pluginDataDir, conversationId);
+          sendJson(res, 200, { ok: false, fallback: true, reason: launched?.reason || 'launch_failed' });
+          return;
+        }
+
+        sendJson(res, 200, {
+          ok: true,
+          mode: 'in_place',
+          pid: launched.pid || 0,
+          locale: resolvedLocale,
+        });
+      } catch (err) {
+        const status = err.statusCode || 502;
+        sendJson(res, status, { error: err.message });
+      }
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/_internal/in-place-compact-complete') {
+      if (!safeTokenEqual(bridgeToken, extractBridgeToken(req))) {
+        sendJson(res, 401, { error: 'unauthorized' });
+        return;
+      }
+      try {
+        const body = await readBodyJson(req, MAX_CONFIG_BODY_BYTES);
+        const conversationId = typeof body.conversationId === 'string' ? body.conversationId.trim() : '';
+        if (!isValidConversationId(conversationId)) {
+          sendJson(res, 400, { error: 'invalid conversationId' });
+          return;
+        }
+        clearInPlaceCompacting(pluginDataDir, conversationId);
+        if (body.ok === true) {
+          const title = typeof body.title === 'string' ? body.title : '';
+          appendLedgerEntry(pluginDataDir, {
+            oldConversationId: conversationId,
+            newConversationId: conversationId,
+            mode: 'in_place',
+            afterStepIndex: Number.isFinite(Number(body.checkpointStepIndex)) ? Number(body.checkpointStepIndex) : 0,
+            summaryMode: 'native:/compact',
+            triggerType: body.triggerType === 'cold' ? 'cold' : 'hot',
+            oldContextTokens: Number(body.oldContextTokens) || 0,
+            idleMinutes: Number(body.idleMinutes) || 0,
+            oldTitle: title,
+            newTitle: title,
+            createdAt: Date.now(),
+          });
+        }
+        sendJson(res, 200, { ok: true });
+      } catch (err) {
+        const status = err.statusCode || 502;
+        sendJson(res, status, { error: err.message });
+      }
+      return;
+    }
+
     if (req.method === 'POST' && url.pathname === '/_internal/handoff') {
       if (!safeTokenEqual(bridgeToken, extractBridgeToken(req))) {
         sendJson(res, 401, { error: 'unauthorized' });
@@ -608,6 +746,7 @@ export function startSidecar({
   env = process.env,
   readMetricsFn = null,
   compactorOptions = {},
+  desktopCompact = createDesktopCompactDriver(),
   registerSignals = true,
 } = {}) {
   const { server, bridgeToken } = createSidecarServer({
@@ -617,6 +756,7 @@ export function startSidecar({
     env,
     readMetricsFn,
     compactorOptions,
+    desktopCompact,
   });
 
   const infoFile = bridgeInfoPath(pluginDataDir);

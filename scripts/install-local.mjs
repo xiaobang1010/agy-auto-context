@@ -12,6 +12,7 @@ const RUNTIME_ITEMS = [
   'package.json',
   'README.md',
   'assets',
+  'native',
   'rules',
   'skills',
   'sidecars',

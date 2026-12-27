@@ -13,6 +13,8 @@ const BASE_EN = Object.freeze({
   totalExtra: 'Extra used',
   autoContinue: 'Auto continue',
   autoContinueDesc: 'Start a fresh conversation when context or idle limits are reached',
+  nativeCompact: 'In-place /compact (Desktop)',
+  nativeCompactDesc: 'Run native /compact in the same window via local desktop helper; off uses plugin handoff',
   settings: 'Settings',
   maxContext: 'Context limit',
   maxContextDesc: 'Maximum context size before hot-cache handoff',
@@ -43,6 +45,7 @@ const BASE_EN = Object.freeze({
   reasonHot: 'Context reached {ctx}',
   reasonCold: 'Idle for {mins} min',
   noticeLine1: '{product} · {reason}, continued in a new conversation',
+  noticeInPlace: '{product} · {reason}, running native `/compact` in this window and will resend your message automatically.',
   fallbackNotice: '{product} · {reason}. Automatic continuation is unavailable here; consider starting a new conversation.',
   noActiveSession: 'No active conversation',
   invalidRange: 'Min trigger cannot exceed context limit',
@@ -59,6 +62,8 @@ const RAW_MESSAGES = {
     totalExtra: '累计多花',
     autoContinue: '自动续接',
     autoContinueDesc: '到达上限或冷缓存空闲时自动开启新会话',
+    nativeCompact: '原生原地压缩（桌面助手）',
+    nativeCompactDesc: '开启后由本机桌面助手在当前窗口执行原生 /compact 并续发消息；关闭则走插件新会话接力',
     settings: '设置',
     maxContext: '上下文上限',
     maxContextDesc: '热缓存状态下自动续接的上限',
@@ -89,6 +94,7 @@ const RAW_MESSAGES = {
     reasonHot: '上下文已达 {ctx}',
     reasonCold: '空闲 {mins} 分钟',
     noticeLine1: '{product} · {reason}，已自动续接至新会话',
+    noticeInPlace: '{product} · {reason}，正在当前窗口自动执行原生 `/compact`，压缩完成后将自动续发你的消息。',
     fallbackNotice: '{product} · {reason}，当前环境暂不支持自动续接，建议新建会话继续。',
     noActiveSession: '暂无活跃会话',
     invalidRange: '最小触发不能高于上下文上限',
@@ -102,6 +108,8 @@ const RAW_MESSAGES = {
     totalExtra: '累計多花',
     autoContinue: '自動續接',
     autoContinueDesc: '達到上限或冷快取閒置時自動開啟新對話',
+    nativeCompact: '原生原地壓縮（桌面助手）',
+    nativeCompactDesc: '開啟後由本機桌面助手在目前視窗執行原生 /compact 並續發訊息；關閉則走外掛新對話接力',
     settings: '設定',
     maxContext: '上下文上限',
     maxContextDesc: '熱快取狀態下自動續接的上限',
@@ -1133,4 +1141,10 @@ export function formatFallbackNoticeMarkdown({ locale, triggerType, contextToken
   const msg = getMessages(locale);
   const reason = formatReason({ locale, triggerType, contextTokens, idleMinutes });
   return formatTemplate(msg.fallbackNotice, { product: msg.productName, reason });
+}
+
+export function formatInPlaceNoticeMarkdown({ locale, triggerType, contextTokens, idleMinutes }) {
+  const msg = getMessages(locale);
+  const reason = formatReason({ locale, triggerType, contextTokens, idleMinutes });
+  return formatTemplate(msg.noticeInPlace, { product: msg.productName, reason });
 }

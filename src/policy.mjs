@@ -16,6 +16,10 @@ export function evaluateHandoff({
   if (conversationId && state?.internalHelpers?.[conversationId]) {
     return { shouldHandoff: false, reason: 'internal_helper' };
   }
+  const compactingAt = conversationId ? Number(state?.inPlaceCompacting?.[conversationId]) || 0 : 0;
+  if (compactingAt > 0 && (nowMs - compactingAt) < 180000) {
+    return { shouldHandoff: false, reason: 'in_place_compacting' };
+  }
   if (rootConversationId && conversationId && conversationId !== rootConversationId) {
     return { shouldHandoff: false, reason: 'subagent' };
   }

@@ -223,7 +223,7 @@ test('hook and cli: terminates on threshold, stays on repeat message, and fails 
     ANTIGRAVITY_CONVERSATION_ID: convId,
   };
 
-  saveConfig(pluginData, { compactionModel: 'local', oldSessionAction: 'delete' });
+  saveConfig(pluginData, { compactionModel: 'local', oldSessionAction: 'delete', nativeCompact: false });
 
   let createdCount = 0;
   const deletedConvs = [];
@@ -314,13 +314,14 @@ test('hook and cli: terminates on threshold, stays on repeat message, and fails 
     assert.equal(cliStatus.current.contextTokens, 150000);
 
     const cliCfg = await runCli({
-      argv: ['node', 'cli.mjs', 'config', '--hot-max-k', '280', '--compaction-model', 'local', '--old-session', 'delete'],
+      argv: ['node', 'cli.mjs', 'config', '--hot-max-k', '280', '--compaction-model', 'local', '--old-session', 'delete', '--native-compact', 'true'],
       env,
     });
     assert.equal(cliCfg.ok, true);
     assert.equal(cliCfg.config.hotMaxContextK, 280);
     assert.equal(cliCfg.config.compactionModel, 'local');
     assert.equal(cliCfg.config.oldSessionAction, 'delete');
+    assert.equal(cliCfg.config.nativeCompact, true);
 
     const cliHandoff = await runCli({ argv: ['node', 'cli.mjs', 'handoff', '--prompt', 'Manual next'], env });
     assert.equal(cliHandoff.ok, true);
@@ -366,4 +367,156 @@ test('hook and cli: terminates on threshold, stays on repeat message, and fails 
   assert.deepEqual(fallback2, {});
 
   rmSync(root, { recursive: true, force: true });
+});
+
+test('in-place native compact: runs desktop helper when enabled, completes with ledger, and falls back when unavailable', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'dynctx-inplace-'));
+  const appData = join(root, 'appdata');
+  const pluginData = join(root, 'pdata');
+  const convId = '66666666-6666-6666-6666-666666666666';
+  const nowMs = Date.parse('2026-12-27T02:00:00Z');
+  const tsIso = new Date(nowMs - 2 * 60000).toISOString();
+
+  const logsDir = join(appData, 'brain', convId, '.system_generated', 'logs');
+  mkdirSync(logsDir, { recursive: true });
+  const txPath = join(logsDir, 'transcript.jsonl');
+  writeFileSync(
+    txPath,
+    `${[
+      JSON.stringify({
+        step_index: 0,
+        type: 'PLANNER_RESPONSE',
+        created_at: tsIso,
+        model: 'gemini-4-neon-high',
+        input_tokens: 15000,
+        cache_read_tokens: 300000,
+        output_tokens: 200,
+      }),
+      JSON.stringify({
+        step_index: 1,
+        type: 'USER_INPUT',
+        created_at: new Date(nowMs).toISOString(),
+        content: '<USER_REQUEST>\nInspect this screenshot\n</USER_REQUEST>',
+        media: [{ mime_type: 'image/png', uri: 'C:/brain/conv/.user_uploaded/shot.png' }],
+      }),
+    ].join('\n')}\n`,
+    'utf-8',
+  );
+
+  const env = {
+    ANTIGRAVITY_APP_DATA_DIR: appData,
+    PLUGIN_DATA: pluginData,
+    ANTIGRAVITY_CONVERSATION_ID: convId,
+  };
+  saveConfig(pluginData, { nativeCompact: true, compactionModel: 'local', oldSessionAction: 'keep' });
+
+  let preflightResult = { ok: true, composerEmpty: true, windowTitle: 'Live Task' };
+  const launchedJobs = [];
+  let createdFallbackCount = 0;
+
+  const mockDriver = {
+    isSupported: () => true,
+    preflight: async () => preflightResult,
+    launch: (job) => {
+      launchedJobs.push(job);
+      return { ok: true, pid: 43210 };
+    },
+  };
+
+  const mockLsClient = {
+    async getConversation(id) {
+      return { id, metadata: { projectId: 'p1' }, annotations: { title: 'Live Task' } };
+    },
+    async createConversation() {
+      createdFallbackCount += 1;
+      return { id: '77777777-7777-7777-7777-777777777777' };
+    },
+  };
+
+  const handle = await startSidecar({
+    port: 0,
+    uiToken: 'ui-inplace-tok',
+    pluginDataDir: pluginData,
+    lsClient: mockLsClient,
+    env,
+    desktopCompact: mockDriver,
+    registerSignals: false,
+  });
+
+  try {
+    const first = await runPreInvocationHook({
+      stdinPayload: {
+        conversationId: convId,
+        rootConversationId: convId,
+        invocationNum: 0,
+        lastUserInput: 'Inspect this screenshot',
+        modelName: 'auto',
+        transcriptPath: txPath,
+      },
+      env,
+      nowMs,
+    });
+    assert.equal(first.terminationBehavior, 'terminate');
+    assert.equal(createdFallbackCount, 0);
+    assert.equal(launchedJobs.length, 1);
+    assert.equal(launchedJobs[0].conversationId, convId);
+    assert.equal(launchedJobs[0].expectedTitle, 'Live Task');
+    assert.deepEqual(launchedJobs[0].attachmentPaths, ['C:/brain/conv/.user_uploaded/shot.png']);
+    assert.equal(launchedJobs[0].currentUserInput, 'Inspect this screenshot');
+    assert.ok(loadState(pluginData).inPlaceCompacting[convId] > 0);
+
+    const duringCompact = await runPreInvocationHook({
+      stdinPayload: {
+        conversationId: convId,
+        rootConversationId: convId,
+        invocationNum: 0,
+        lastUserInput: 'Should not retrigger while compacting',
+        modelName: 'auto',
+        transcriptPath: txPath,
+      },
+      env,
+      nowMs: nowMs + 2000,
+    });
+    assert.deepEqual(duringCompact, {});
+
+    const completeRes = await fetch(launchedJobs[0].bridgeUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Bridge-Token': launchedJobs[0].bridgeToken,
+      },
+      body: JSON.stringify({
+        conversationId: convId,
+        ok: true,
+        reason: 'compacted',
+        triggerType: 'hot',
+        oldContextTokens: 315000,
+        idleMinutes: 2,
+        title: 'Live Task',
+        checkpointStepIndex: 3,
+      }),
+    });
+    assert.equal(completeRes.status, 200);
+    assert.equal(loadState(pluginData).inPlaceCompacting[convId], undefined);
+
+    preflightResult = { ok: false, reason: 'conversation_mismatch' };
+    const fallbackOut = await runPreInvocationHook({
+      stdinPayload: {
+        conversationId: convId,
+        rootConversationId: convId,
+        invocationNum: 0,
+        lastUserInput: 'Fallback when window mismatched',
+        modelName: 'auto',
+        transcriptPath: txPath,
+      },
+      env,
+      nowMs: nowMs + 5000,
+    });
+    assert.equal(fallbackOut.terminationBehavior, 'terminate');
+    assert.equal(createdFallbackCount, 1);
+    assert.equal(launchedJobs.length, 1);
+  } finally {
+    await handle.close();
+    rmSync(root, { recursive: true, force: true });
+  }
 });

@@ -39,6 +39,12 @@ export function appendLedgerEntry(pluginDataDir, entry) {
   if (typeof entry.summaryMode === 'string' && entry.summaryMode) {
     record.summaryMode = entry.summaryMode;
   }
+  if (entry.mode === 'in_place') {
+    record.mode = 'in_place';
+    if (Number.isFinite(Number(entry.afterStepIndex))) {
+      record.afterStepIndex = Number(entry.afterStepIndex);
+    }
+  }
   ledger.entries.push(record);
   if (ledger.entries.length > MAX_LEDGER_ENTRIES) {
     ledger.entries = ledger.entries.slice(-MAX_LEDGER_ENTRIES);
@@ -81,6 +87,7 @@ export function loadState(pluginDataDir) {
     pendingCleanup: safe.pendingCleanup && typeof safe.pendingCleanup === 'object' ? safe.pendingCleanup : {},
     cleanedUp: safe.cleanedUp && typeof safe.cleanedUp === 'object' ? safe.cleanedUp : {},
     internalHelpers: safe.internalHelpers && typeof safe.internalHelpers === 'object' ? safe.internalHelpers : {},
+    inPlaceCompacting: safe.inPlaceCompacting && typeof safe.inPlaceCompacting === 'object' ? safe.inPlaceCompacting : {},
     detectedLocale: typeof safe.detectedLocale === 'string' ? safe.detectedLocale : '',
   };
 }
@@ -172,6 +179,28 @@ export function unmarkInternalHelper(pluginDataDir, helperId) {
   return state;
 }
 
+export function markInPlaceCompacting(pluginDataDir, conversationId, nowMs = Date.now()) {
+  if (!conversationId) return loadState(pluginDataDir);
+  const state = loadState(pluginDataDir);
+  state.inPlaceCompacting[conversationId] = nowMs;
+  const cutoff = nowMs - 10 * 60000;
+  for (const [id, ts] of Object.entries(state.inPlaceCompacting)) {
+    if (Number(ts) < cutoff) delete state.inPlaceCompacting[id];
+  }
+  writeJsonAtomic(statePath(pluginDataDir), state);
+  return state;
+}
+
+export function clearInPlaceCompacting(pluginDataDir, conversationId) {
+  if (!conversationId) return loadState(pluginDataDir);
+  const state = loadState(pluginDataDir);
+  if (Object.prototype.hasOwnProperty.call(state.inPlaceCompacting, conversationId)) {
+    delete state.inPlaceCompacting[conversationId];
+    writeJsonAtomic(statePath(pluginDataDir), state);
+  }
+  return state;
+}
+
 export function recordReminderState(pluginDataDir, { conversationId, nowMs = Date.now() }) {
   const state = loadState(pluginDataDir);
   if (conversationId) {
@@ -203,13 +232,27 @@ export function computeSavingsSummary({ pluginDataDir, env = process.env, readMe
       return p ? analyzeTranscript(p) : null;
     };
 
-  for (const entry of ledger.entries) {
+  for (let i = 0; i < ledger.entries.length; i += 1) {
+    const entry = ledger.entries[i];
     if (!entry?.newConversationId) continue;
     const baseCtx = Number(entry.oldContextTokens) || 0;
     if (baseCtx <= 0) continue;
 
     const metrics = reader(entry.newConversationId);
-    const steps = metrics?.plannerSteps;
+    let steps = metrics?.plannerSteps;
+    if (entry.mode === 'in_place' && Array.isArray(steps) && Number.isFinite(Number(entry.afterStepIndex))) {
+      const minStep = Number(entry.afterStepIndex);
+      let maxStep = Infinity;
+      for (let j = i + 1; j < ledger.entries.length; j += 1) {
+        const nextEntry = ledger.entries[j];
+        if (nextEntry?.mode === 'in_place' && nextEntry.newConversationId === entry.newConversationId && Number.isFinite(Number(nextEntry.afterStepIndex))) {
+          maxStep = Number(nextEntry.afterStepIndex);
+          break;
+        }
+      }
+      steps = steps.filter((s) => Number(s.stepIndex) > minStep && Number(s.stepIndex) < maxStep);
+    }
+
     let actual = 0;
     let n = 0;
 
