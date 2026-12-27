@@ -37,6 +37,7 @@ const BASE_EN = Object.freeze({
   statusHot: 'Hot cache',
   statusNearLimit: 'Near limit',
   statusCold: 'Cold cache',
+  statusCompacting: 'Compacting...',
   statusPaused: 'Paused',
   unitMin: 'min',
   unitMinShort: 'm',
@@ -46,6 +47,7 @@ const BASE_EN = Object.freeze({
   reasonCold: 'Idle for {mins} min',
   noticeLine1: '{product} · {reason}, continued in a new conversation',
   noticeInPlace: '{product} · {reason}, running native `/compact` in this window and will resend your message automatically.',
+  noticeInPlaceTurnEnd: '{product} · {reason}, running native `/compact` in this window — please wait a moment before sending your next message.',
   fallbackNotice: '{product} · {reason}. Automatic continuation is unavailable here; consider starting a new conversation.',
   noActiveSession: 'No active conversation',
   invalidRange: 'Min trigger cannot exceed context limit',
@@ -86,6 +88,7 @@ const RAW_MESSAGES = {
     statusHot: '热缓存健康',
     statusNearLimit: '临近上限',
     statusCold: '冷缓存',
+    statusCompacting: '正在原地压缩',
     statusPaused: '已暂停',
     unitMin: '分钟',
     unitMinShort: 'm',
@@ -95,6 +98,7 @@ const RAW_MESSAGES = {
     reasonCold: '空闲 {mins} 分钟',
     noticeLine1: '{product} · {reason}，已自动续接至新会话',
     noticeInPlace: '{product} · {reason}，正在当前窗口自动执行原生 `/compact`，压缩完成后将自动续发你的消息。',
+    noticeInPlaceTurnEnd: '{product} · {reason}，正在当前窗口自动执行原生 `/compact` 原地压缩，请稍候片刻再输入。',
     fallbackNotice: '{product} · {reason}，当前环境暂不支持自动续接，建议新建会话继续。',
     noActiveSession: '暂无活跃会话',
     invalidRange: '最小触发不能高于上下文上限',
@@ -132,6 +136,7 @@ const RAW_MESSAGES = {
     statusHot: '熱快取正常',
     statusNearLimit: '接近上限',
     statusCold: '冷快取',
+    statusCompacting: '正在原地壓縮',
     statusPaused: '已暫停',
     unitMin: '分鐘',
     unitMinShort: 'm',
@@ -140,6 +145,8 @@ const RAW_MESSAGES = {
     reasonHot: '上下文已達 {ctx}',
     reasonCold: '閒置 {mins} 分鐘',
     noticeLine1: '{product} · {reason}，已自動續接至新對話',
+    noticeInPlace: '{product} · {reason}，正在目前視窗自動執行原生 `/compact`，壓縮完成後將自動續發你的訊息。',
+    noticeInPlaceTurnEnd: '{product} · {reason}，正在目前視窗自動執行原生 `/compact` 原地壓縮，請稍候片刻再輸入。',
     fallbackNotice: '{product} · {reason}，目前環境暫不支援自動續接，建議開啟新對話繼續。',
     noActiveSession: '尚無進行中的對話',
     invalidRange: '最小觸發不可高於上下文上限',
@@ -1147,4 +1154,10 @@ export function formatInPlaceNoticeMarkdown({ locale, triggerType, contextTokens
   const msg = getMessages(locale);
   const reason = formatReason({ locale, triggerType, contextTokens, idleMinutes });
   return formatTemplate(msg.noticeInPlace, { product: msg.productName, reason });
+}
+
+export function formatInPlaceTurnEndNoticeMarkdown({ locale, triggerType, contextTokens, idleMinutes }) {
+  const msg = getMessages(locale);
+  const reason = formatReason({ locale, triggerType, contextTokens, idleMinutes });
+  return formatTemplate(msg.noticeInPlaceTurnEnd, { product: msg.productName, reason });
 }

@@ -524,6 +524,8 @@ export function createSidecarServer({
       const chainId = convId ? (state.chains[convId]?.chainId || '') : '';
       const chainPath = chainId ? resolveChainMarkdownPath(pluginDataDir, chainId) : '';
       const savings = computeSavingsSummary({ pluginDataDir, env, readMetricsFn });
+      const compactingAt = convId ? Number(state.inPlaceCompacting?.[convId]) || 0 : 0;
+      const inPlaceCompacting = compactingAt > 0 && (Date.now() - compactingAt) < 180000;
       sendJson(res, 200, {
         locale,
         config,
@@ -531,6 +533,7 @@ export function createSidecarServer({
         savings,
         chainPath: chainPath && existsSync(chainPath) ? chainPath : '',
         nativeCompactSupported: Boolean(desktopCompact?.isSupported?.()),
+        inPlaceCompacting,
       });
       return;
     }
@@ -627,9 +630,21 @@ export function createSidecarServer({
         } catch {}
         const expectedTitle = deriveRawTitle(conv);
 
+        const origin = body.origin === 'stop' || body.origin === 'post_invocation'
+          ? body.origin
+          : 'pre_invocation';
+        const isTurnEnd = origin === 'stop' || origin === 'post_invocation';
+
         const pre = await desktopCompact.preflight(expectedTitle);
         if (!pre?.ok) {
-          sendJson(res, 200, { ok: false, fallback: true, reason: pre?.reason || 'preflight_failed' });
+          const detail = pre?.reason === 'conversation_mismatch'
+            ? `conversation_mismatch (expected="${expectedTitle}", label="${pre?.conversationLabel || ''}", win="${pre?.windowTitle || ''}")`
+            : (pre?.reason || 'preflight_failed');
+          sendJson(res, 200, { ok: false, fallback: true, reason: detail });
+          return;
+        }
+        if (isTurnEnd && pre.composerEmpty === false) {
+          sendJson(res, 200, { ok: false, fallback: true, reason: 'composer_not_empty' });
           return;
         }
 
@@ -651,18 +666,24 @@ export function createSidecarServer({
           transcriptPath: safeTxPath || '',
           lsAddress: env.ANTIGRAVITY_LS_ADDRESS || '',
           csrfToken: env.ANTIGRAVITY_CSRF_TOKEN || '',
-          currentUserInput: typeof body.currentUserInput === 'string' ? body.currentUserInput : '',
-          attachmentPaths: Array.isArray(body.attachmentPaths)
-            ? body.attachmentPaths.filter((p) => typeof p === 'string' && p.trim())
-            : [],
+          currentUserInput: isTurnEnd ? '' : (typeof body.currentUserInput === 'string' ? body.currentUserInput : ''),
+          attachmentPaths: isTurnEnd
+            ? []
+            : (Array.isArray(body.attachmentPaths)
+              ? body.attachmentPaths.filter((p) => typeof p === 'string' && p.trim())
+              : []),
           baselineCheckpointCount,
           triggerType: body.triggerType === 'cold' ? 'cold' : 'hot',
-          origin: body.origin === 'stop' ? 'stop' : 'pre_invocation',
+          origin,
           contextTokens: Number(body.contextTokens) || 0,
           idleMinutes: Number(body.idleMinutes) || 0,
           logPath: join(pluginDataDir, 'desktop-compact.log'),
           bridgeUrl: boundPort > 0 ? `http://${BIND_HOST}:${boundPort}/_internal/in-place-compact-complete` : '',
           bridgeToken,
+        }, {
+          onExit: () => {
+            clearInPlaceCompacting(pluginDataDir, conversationId);
+          },
         });
 
         if (!launched?.ok) {

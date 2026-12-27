@@ -5,8 +5,10 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { runCli } from '../src/cli.mjs';
 import { loadConfig, saveConfig } from '../src/config.mjs';
+import { launchNativeCompact } from '../src/desktop_compact.mjs';
 import { runPreInvocationHook } from '../src/hook.mjs';
 import { loadState } from '../src/ledger.mjs';
+import { runPostInvocationHook } from '../src/post_hook.mjs';
 import { bridgeInfoPath, startSidecar } from '../src/sidecar.mjs';
 import { runStopHook } from '../src/stop_hook.mjs';
 
@@ -579,6 +581,87 @@ test('in-place native compact: runs desktop helper when enabled, completes with 
     assert.equal(launchedJobs[1].currentUserInput, '');
     assert.deepEqual(launchedJobs[1].attachmentPaths, []);
     assert.ok(loadState(pluginData).inPlaceCompacting[stopConvId] > 0);
+
+    const postConvId = '77777777-1111-2222-3333-444444444444';
+    const postTxPath = writeSampleTranscript(appData, postConvId, {
+      contextInput: 12000,
+      cacheRead: 315000,
+      tsIso: new Date(nowMs - 15000).toISOString(),
+      model: 'gemini-4-neon-high',
+    });
+    preflightResult = { ok: true, composerEmpty: false, windowTitle: 'Live Task' };
+    const postSkippedDirty = await runPostInvocationHook({
+      stdinPayload: {
+        conversationId: postConvId,
+        rootConversationId: postConvId,
+        transcriptPath: postTxPath,
+      },
+      env,
+      nowMs,
+    });
+    assert.deepEqual(postSkippedDirty, {});
+    assert.equal(launchedJobs.length, 2);
+
+    preflightResult = { ok: true, composerEmpty: true, windowTitle: 'Live Task' };
+    const postOut = await runPostInvocationHook({
+      stdinPayload: {
+        conversationId: postConvId,
+        rootConversationId: postConvId,
+        transcriptPath: postTxPath,
+      },
+      env,
+      nowMs,
+    });
+    assert.equal(postOut.injectSteps?.length, 1);
+    assert.equal(postOut.injectSteps[0].systemMessage.systemMessage, '');
+    assert.ok(postOut.injectSteps[0].systemMessage.metadata.user_markdown.includes('/compact'));
+    assert.equal(launchedJobs.length, 3);
+    assert.equal(launchedJobs[2].conversationId, postConvId);
+    assert.equal(launchedJobs[2].origin, 'post_invocation');
+    assert.equal(launchedJobs[2].currentUserInput, '');
+    assert.deepEqual(launchedJobs[2].attachmentPaths, []);
+
+    const stopAfterPost = await runStopHook({
+      stdinPayload: {
+        conversationId: postConvId,
+        rootConversationId: postConvId,
+        terminationReason: 'NO_TOOL_CALL',
+        fullyIdle: true,
+        transcriptPath: postTxPath,
+      },
+      env,
+      nowMs: nowMs + 500,
+    });
+    assert.deepEqual(stopAfterPost, {});
+    assert.equal(launchedJobs.length, 3);
+
+    let capturedSpawnOpts = null;
+    let exitedCode = null;
+    const launchRes = launchNativeCompact({
+      job: { conversationId: stopConvId },
+      platform: 'win32',
+      scriptPath: txPath,
+      spawnImpl: (_cmd, _args, opts) => {
+        capturedSpawnOpts = opts;
+        const handlers = {};
+        return {
+          pid: 12345,
+          stdin: { write() {}, end() {} },
+          stderr: { on() {} },
+          on(ev, fn) {
+            handlers[ev] = fn;
+            if (ev === 'close') setImmediate(() => fn(0));
+          },
+          unref() {},
+        };
+      },
+      onExit: ({ code }) => { exitedCode = code; },
+    });
+    assert.equal(launchRes.ok, true);
+    assert.equal(capturedSpawnOpts.detached, false);
+    assert.equal(capturedSpawnOpts.windowsHide, true);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(exitedCode, 0);
   } finally {
     await handle.close();
     rmSync(root, { recursive: true, force: true });

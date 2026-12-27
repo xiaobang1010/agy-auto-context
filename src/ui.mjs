@@ -475,9 +475,14 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     oaSel.options[2].textContent = msg.optOldKeep;
   }
 
-  function updateStatusBadge(cfg, cur, pct) {
+  function updateStatusBadge(cfg, cur, pct, inPlaceCompacting) {
     const dot = $('status-dot');
     const txt = $('status-text');
+    if (inPlaceCompacting) {
+      dot.style.background = 'var(--primary)';
+      txt.textContent = latestMsg.statusCompacting;
+      return;
+    }
     if (!cfg.enabled) {
       dot.style.background = 'var(--muted-foreground)';
       txt.textContent = latestMsg.statusPaused;
@@ -542,7 +547,7 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
       $('val-idle').textContent = '0' + latestMsg.unitMinShort + ' / ' + cfg.coldIdleMinutes + latestMsg.unitMinShort;
     }
 
-    updateStatusBadge(cfg, cur, pct);
+    updateStatusBadge(cfg, cur, pct, Boolean(data.inPlaceCompacting));
 
     const s = data.savings;
     const row = $('savings-row');
