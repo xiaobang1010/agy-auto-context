@@ -26,6 +26,8 @@ export function evaluateHandoff({
   config,
   metrics,
   state,
+  accountAnchorMs = 0,
+  accountCacheCold = false,
   nowMs = Date.now(),
 } = {}) {
   if (!config?.enabled) {
@@ -63,10 +65,12 @@ export function evaluateHandoff({
   const coldIdleMinutes = Number(config.coldIdleMinutes);
 
   const prior = state?.handedOff?.[conversationId] || null;
+  const ownAnchorMs = Number(accountAnchorMs) > 0 ? Number(accountAnchorMs) : metrics.lastAssistantTimestampMs;
   const anchorMs = prior
-    ? Math.max(metrics.lastAssistantTimestampMs, Number(prior.handedOffAt) || 0)
-    : metrics.lastAssistantTimestampMs;
-  const effectiveIdleMinutes = Math.max(0, (nowMs - anchorMs) / 60000);
+    ? Math.max(ownAnchorMs, Number(prior.handedOffAt) || 0)
+    : ownAnchorMs;
+  const elapsedMinutes = Math.max(0, (nowMs - anchorMs) / 60000);
+  const effectiveIdleMinutes = accountCacheCold ? Math.max(coldIdleMinutes, elapsedMinutes) : elapsedMinutes;
 
   if (prior) {
     if (effectiveIdleMinutes >= coldIdleMinutes && contextTokens >= coldMinTokens) {
@@ -119,6 +123,8 @@ export function evaluateStopCompact({
   config,
   metrics,
   state,
+  accountAnchorMs = 0,
+  accountCacheCold = false,
   nowMs = Date.now(),
 } = {}) {
   if (!config?.enabled) {
@@ -165,7 +171,9 @@ export function evaluateStopCompact({
   const contextTokens = Number(metrics.contextTokens) || 0;
   const hotLimitTokens = Number(config.hotMaxContextK) * 1000;
   const coldIdleMinutes = Number(config.coldIdleMinutes);
-  const idleMinutes = Math.max(0, (nowMs - metrics.lastAssistantTimestampMs) / 60000);
+  const anchorMs = Number(accountAnchorMs) > 0 ? Number(accountAnchorMs) : metrics.lastAssistantTimestampMs;
+  const elapsedMinutes = Math.max(0, (nowMs - anchorMs) / 60000);
+  const idleMinutes = accountCacheCold ? Math.max(coldIdleMinutes, elapsedMinutes) : elapsedMinutes;
 
   if (idleMinutes >= coldIdleMinutes) {
     return { shouldCompact: false, reason: 'cold_cache' };
@@ -192,6 +200,8 @@ export function evaluatePostInvocationCompact({
   config,
   metrics,
   state,
+  accountAnchorMs = 0,
+  accountCacheCold = false,
   nowMs = Date.now(),
 } = {}) {
   if (metrics?.latestPlannerHasToolCalls) {
@@ -208,6 +218,8 @@ export function evaluatePostInvocationCompact({
     config,
     metrics,
     state,
+    accountAnchorMs,
+    accountCacheCold,
     nowMs,
   });
 }

@@ -1,6 +1,7 @@
 import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { buildCacheScopeKey, resolveAccount, resolveAccountAnchor, resolveScopeModel } from './account.mjs';
 import { readChainSegments } from './chain.mjs';
 import { loadConfig } from './config.mjs';
 import { isNativeCompactSupported } from './desktop_compact.mjs';
@@ -199,6 +200,19 @@ export async function runPreInvocationHook({
     const hasAttachment = Boolean(metrics.latestUserInput?.hasAttachment);
     const attachmentPaths = Array.isArray(metrics.latestUserInput?.mediaPaths) ? metrics.latestUserInput.mediaPaths : [];
 
+    const account = await resolveAccount({ pluginDataDir, env, fetchImpl, nowMs });
+    const scopeModel = resolveScopeModel({
+      stdinModelName: stdinPayload.modelName || '',
+      lastTranscriptModel: metrics.lastModel || '',
+    });
+    const scopeKey = account.known ? buildCacheScopeKey(account.key, scopeModel) : '';
+    const { anchorMs, cacheCold } = resolveAccountAnchor({
+      state,
+      conversationId,
+      accountKey: scopeKey,
+      transcriptAnchorMs: metrics.lastAssistantTimestampMs,
+    });
+
     const decision = evaluateHandoff({
       conversationId,
       rootConversationId: typeof stdinPayload.rootConversationId === 'string' ? stdinPayload.rootConversationId.trim() : '',
@@ -209,6 +223,8 @@ export async function runPreInvocationHook({
       config,
       metrics,
       state,
+      accountAnchorMs: anchorMs,
+      accountCacheCold: cacheCold,
       nowMs,
     });
 

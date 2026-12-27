@@ -1,14 +1,17 @@
+const CONVERSATION_SERVICE = 'product.v1.ConversationService';
+const LANGUAGE_SERVER_SERVICE = 'exa.language_server_pb.LanguageServerService';
+
 export function createConversationClient({
   lsAddress = process.env.ANTIGRAVITY_LS_ADDRESS || '',
   csrfToken = process.env.ANTIGRAVITY_CSRF_TOKEN || '',
   fetchImpl = globalThis.fetch,
   timeoutMs = 6000,
 } = {}) {
-  async function rpc(method, body) {
+  async function rpc(method, body, service = CONVERSATION_SERVICE) {
     if (!lsAddress || !csrfToken) {
       throw new Error('Missing language server address or CSRF token');
     }
-    const url = `http://${lsAddress}/product.v1.ConversationService/${method}`;
+    const url = `http://${lsAddress}/${service}/${method}`;
     const res = await fetchImpl(url, {
       method: 'POST',
       headers: {
@@ -30,7 +33,7 @@ export function createConversationClient({
     }
     if (!res.ok) {
       const msg = json?.message || json?.error || `HTTP ${res.status}`;
-      throw new Error(`ConversationService/${method} failed: ${msg}`);
+      throw new Error(`${service}/${method} failed: ${msg}`);
     }
     return json;
   }
@@ -85,6 +88,14 @@ export function createConversationClient({
     },
     async deleteConversation(conversationId) {
       return rpc('DeleteConversation', { conversationId });
+    },
+    async getAuthStatus() {
+      const res = await rpc('GetAuthStatus', {}, LANGUAGE_SERVER_SERVICE);
+      return res?.authResult || null;
+    },
+    async getUserStatus() {
+      const res = await rpc('GetUserStatus', {}, LANGUAGE_SERVER_SERVICE);
+      return res?.userStatus || null;
     },
   };
 }

@@ -440,7 +440,10 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     <div class="metrics">
       <div class="metric-row">
         <span id="lbl-hit" class="muted">${initialMsg.cacheHitRate}</span>
-        <span id="val-hit" class="hit-val nums">--</span>
+        <span style="display:flex;flex-direction:column;align-items:flex-end;gap:1px;">
+          <span id="val-hit" class="hit-val nums">--</span>
+          <span id="val-hit-sub" class="muted nums hidden" style="font-size:10.5px;line-height:1.2;"></span>
+        </span>
       </div>
       <div class="metric-row">
         <span id="lbl-idle" class="muted">${initialMsg.idleTime}</span>
@@ -752,6 +755,21 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
       $('val-hit').textContent = typeof cur.cacheHitRate === 'number'
         ? (cur.cacheHitRate * 100).toFixed(1) + '%'
         : '--';
+      const hitSub = $('val-hit-sub');
+      const hasLatest = typeof cur.latestCacheHitRate === 'number';
+      const diffBig = hasLatest && typeof cur.cacheHitRate === 'number'
+        && Math.abs(cur.latestCacheHitRate - cur.cacheHitRate) >= 0.15;
+      if (cur.cacheReset || diffBig) {
+        const parts = [];
+        if (cur.cacheReset) parts.push(latestMsg.cacheResetHint);
+        if (hasLatest) parts.push(latestMsg.cacheLatestHint.replace('{pct}', (cur.latestCacheHitRate * 100).toFixed(1)));
+        hitSub.textContent = parts.join(' · ');
+        hitSub.style.color = (cur.cacheReset || cur.latestCacheHitRate < 0.5) ? 'var(--warning)' : 'var(--muted-foreground)';
+        hitSub.classList.remove('hidden');
+      } else {
+        hitSub.textContent = '';
+        hitSub.classList.add('hidden');
+      }
       $('val-idle').textContent = Math.round(cur.idleMinutes || 0) + latestMsg.unitMinShort + ' / ' + cfg.coldIdleMinutes + latestMsg.unitMinShort;
     } else {
       $('hero-card').classList.add('hidden');
@@ -760,6 +778,8 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
       $('ring-pct').textContent = '0%';
       $('ring-sub').textContent = '0K / ' + fmtTokens(maxTokens);
       $('val-hit').textContent = '--';
+      $('val-hit-sub').textContent = '';
+      $('val-hit-sub').classList.add('hidden');
       $('val-idle').textContent = '0' + latestMsg.unitMinShort + ' / ' + cfg.coldIdleMinutes + latestMsg.unitMinShort;
     }
 
