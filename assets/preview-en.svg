@@ -87,7 +87,7 @@
     <text x="502" y="321" fill="#60a5fa" font-size="11.5" font-weight="500">Part 1 · Part 2 · ... · Full stitched history →</text>
 
     <rect x="484" y="350" width="412" height="62" rx="10" fill="#0d1912" stroke="#1e3a2a"/>
-    <text x="502" y="373" fill="#86efac" font-size="11" font-weight="600">Raw-log verified (2,562 steps) · True cache hit 90.5% → 95.4%</text>
-    <text x="502" y="396" fill="#f4f4f5" font-size="11.5" font-weight="600">Full 1:0.05:6 cost (incl. 6× output) · 1.70× weekly quota multiplier</text>
+    <text x="502" y="373" fill="#86efac" font-size="11" font-weight="600">Real-workflow benchmark (2,562 steps) · Cache hit 90.5% → 95.4%</text>
+    <text x="502" y="396" fill="#f4f4f5" font-size="11.5" font-weight="600">Full-cost accounting (incl. output) · -41% cost/step · 1.70× weekly quota</text>
   </g>
 </svg>
