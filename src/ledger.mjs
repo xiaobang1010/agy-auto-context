@@ -616,6 +616,7 @@ export function computeSavingsSummary({ pluginDataDir, conversationId = '', env 
       countedHandoffs: 0,
       savedTokens: 0,
       savedPct: 0,
+      quotaMultiplier: 1,
       totalActual: 0,
       totalBaseline: 0,
     };
@@ -623,11 +624,13 @@ export function computeSavingsSummary({ pluginDataDir, conversationId = '', env 
 
   const savedTokens = totalBaseline - totalActual;
   const savedPct = (savedTokens / totalBaseline) * 100;
+  const quotaMultiplier = totalActual > 0 ? Number((totalBaseline / totalActual).toFixed(2)) : 1;
   return {
     hasData: true,
     countedHandoffs,
     savedTokens,
     savedPct,
+    quotaMultiplier,
     totalActual,
     totalBaseline,
   };

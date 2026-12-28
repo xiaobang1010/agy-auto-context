@@ -454,8 +454,8 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
         <span id="val-savings" class="savings-val nums">--</span>
       </div>
       <div id="quota-row" class="metric-row hidden">
-        <span id="lbl-quota" class="muted">${initialMsg.quotaWeekly}</span>
-        <span id="val-quota" class="nums" style="font-size:12px;">--</span>
+        <span id="lbl-quota" class="muted">${initialMsg.quotaMultiplierLabel}</span>
+        <span id="val-quota" class="savings-val nums">--</span>
       </div>
     </div>
   </div>
@@ -639,6 +639,7 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     $('title').textContent = msg.productName;
     $('lbl-hit').textContent = msg.cacheHitRate;
     $('lbl-idle').textContent = msg.idleTime;
+    $('lbl-quota').textContent = msg.quotaMultiplierLabel;
     $('lbl-enabled').textContent = msg.autoContinue;
     $('desc-enabled').textContent = msg.autoContinueDesc;
     $('btn-enabled').setAttribute('aria-label', msg.autoContinue);
@@ -804,24 +805,16 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
       row.classList.add('hidden');
     }
 
-    const q = data.quota;
     const qRow = $('quota-row');
-    const qBuckets = q && Array.isArray(q.buckets) ? q.buckets : [];
-    const primaryBucket = qBuckets.find((b) => String(b.window || '').toLowerCase() === 'weekly')
-      || qBuckets.find((b) => String(b.window || '').toLowerCase() === '5h')
-      || qBuckets[0]
-      || null;
-    if (primaryBucket) {
+    const mult = s && s.hasData && typeof s.quotaMultiplier === 'number' && s.quotaMultiplier > 0
+      ? s.quotaMultiplier
+      : (s && s.hasData && s.totalActual > 0 && s.totalBaseline > 0 ? s.totalBaseline / s.totalActual : 0);
+    if (s && s.hasData && mult > 0) {
       qRow.classList.remove('hidden');
-      const isWeekly = String(primaryBucket.window || '').toLowerCase() === 'weekly';
-      $('lbl-quota').textContent = isWeekly ? latestMsg.quotaWeekly : latestMsg.quota5h;
-      const remPct = typeof primaryBucket.remainingFraction === 'number'
-        ? (primaryBucket.remainingFraction * 100).toFixed(1) + '%'
-        : '--';
-      const tail = typeof primaryBucket.tokensPer1Pct === 'number' && primaryBucket.tokensPer1Pct > 0
-        ? latestMsg.quotaPerPct.replace('{tokens}', fmtTokens(primaryBucket.tokensPer1Pct))
-        : latestMsg.quotaSampling;
-      $('val-quota').textContent = remPct + ' · ' + tail;
+      $('lbl-quota').textContent = latestMsg.quotaMultiplierLabel;
+      const qValEl = $('val-quota');
+      qValEl.textContent = mult.toFixed(2) + '×';
+      qValEl.style.color = mult >= 1 ? 'var(--success)' : 'var(--error)';
     } else {
       qRow.classList.add('hidden');
     }

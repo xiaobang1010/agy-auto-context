@@ -842,7 +842,7 @@ export function createSidecarServer({
       }
       const savings = convId
         ? computeSavingsSummary({ pluginDataDir, conversationId: convId, env, readMetricsFn })
-        : { hasData: false, countedHandoffs: 0, savedTokens: 0, savedPct: 0, totalActual: 0, totalBaseline: 0 };
+        : { hasData: false, countedHandoffs: 0, savedTokens: 0, savedPct: 0, quotaMultiplier: 1, totalActual: 0, totalBaseline: 0 };
       const compactingAt = convId ? Number(state.inPlaceCompacting?.[convId]) || 0 : 0;
       const inPlaceCompacting = compactingAt > 0 && (nowMs - compactingAt) < 180000;
       sendJson(res, 200, {

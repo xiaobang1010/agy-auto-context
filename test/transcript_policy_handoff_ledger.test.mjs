@@ -789,6 +789,7 @@ test('ledger: computes cold/hot counterfactual savings, net loss, and zero-step 
     assert.equal(coldSummary.totalBaseline, 222000);
     assert.equal(coldSummary.totalActual, 24000);
     assert.equal(coldSummary.savedTokens, 198000);
+    assert.equal(coldSummary.quotaMultiplier, 9.25);
     assert.ok(coldSummary.savedPct > 89);
 
     const froze = freezeConversationLedgerMetrics(dir, 'new-cold', {
@@ -827,6 +828,7 @@ test('ledger: computes cold/hot counterfactual savings, net loss, and zero-step 
       assert.equal(lossSummary.totalActual, 45000);
       assert.equal(lossSummary.savedTokens, -15000);
       assert.equal(lossSummary.savedPct, -50);
+      assert.equal(lossSummary.quotaMultiplier, 0.67);
     } finally {
       rmSync(lossDir, { recursive: true, force: true });
     }

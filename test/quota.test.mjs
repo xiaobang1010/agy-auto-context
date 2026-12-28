@@ -279,3 +279,59 @@ test('quota: sidecar bridge, /api/state, and cli expose real quota summary', asy
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('quota: sorts active gemini buckets ahead of untouched 3p buckets', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-quota-sort-'));
+  try {
+    const t0 = Date.parse('2026-12-28T12:00:00Z');
+    const summaryWith3p = {
+      groups: [
+        {
+          displayName: 'Claude and GPT models',
+          buckets: [
+            { bucketId: '3p-weekly', window: 'weekly', remainingFraction: 1, resetTime: '' },
+          ],
+        },
+        {
+          displayName: 'Gemini Models',
+          buckets: [
+            { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.85, resetTime: '2027-01-04T00:00:00Z' },
+          ],
+        },
+      ],
+    };
+    recordQuotaSample({
+      pluginDataDir: dir,
+      accountKey: ACCT_A,
+      quotaSummary: summaryWith3p,
+      conversationId: CONV_1,
+      model: 'gemini-helium-high',
+      totals: { input: 0, cacheRead: 0, output: 0, steps: 0 },
+      nowMs: t0,
+    });
+    recordQuotaSample({
+      pluginDataDir: dir,
+      accountKey: ACCT_A,
+      quotaSummary: {
+        groups: [
+          summaryWith3p.groups[0],
+          {
+            displayName: 'Gemini Models',
+            buckets: [
+              { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.84, resetTime: '2027-01-04T00:00:00Z' },
+            ],
+          },
+        ],
+      },
+      conversationId: CONV_1,
+      model: 'gemini-helium-high',
+      totals: { input: 10000, cacheRead: 90000, output: 2000, steps: 1 },
+      nowMs: t0 + 1000,
+    });
+    const out = summarizeQuotaSamples({ pluginDataDir: dir, accountKey: ACCT_A, window: 'weekly' });
+    assert.equal(out.buckets[0].bucketId, 'gemini-weekly');
+    assert.equal(out.buckets[1].bucketId, '3p-weekly');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

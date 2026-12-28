@@ -84,7 +84,7 @@ export async function runCli({
     }
     const savings = conversationId && isValidConversationId(conversationId)
       ? computeSavingsSummary({ pluginDataDir, conversationId, env })
-      : { hasData: false, countedHandoffs: 0, savedTokens: 0, savedPct: 0, totalActual: 0, totalBaseline: 0 };
+      : { hasData: false, countedHandoffs: 0, savedTokens: 0, savedPct: 0, quotaMultiplier: 1, totalActual: 0, totalBaseline: 0 };
     const quota = summarizeQuotaSamples({
       pluginDataDir,
       accountKey: flags.account || state.account?.email || '',

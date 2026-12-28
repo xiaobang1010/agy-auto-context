@@ -423,7 +423,18 @@ export function summarizeQuotaSamples({
         stepsPer1Pct,
       };
     })
-    .sort((a, b) => a.bucketId.localeCompare(b.bucketId));
+    .sort((a, b) => {
+      const aHasSamples = a.sampleCount > 0 ? 1 : 0;
+      const bHasSamples = b.sampleCount > 0 ? 1 : 0;
+      if (aHasSamples !== bHasSamples) return bHasSamples - aHasSamples;
+      const aUsed = typeof a.remainingFraction === 'number' && a.remainingFraction < 1 ? 1 : 0;
+      const bUsed = typeof b.remainingFraction === 'number' && b.remainingFraction < 1 ? 1 : 0;
+      if (aUsed !== bUsed) return bUsed - aUsed;
+      const aGemini = /^gemini/i.test(a.bucketId) || /gemini/i.test(a.groupName) ? 1 : 0;
+      const bGemini = /^gemini/i.test(b.bucketId) || /gemini/i.test(b.groupName) ? 1 : 0;
+      if (aGemini !== bGemini) return bGemini - aGemini;
+      return a.bucketId.localeCompare(b.bucketId);
+    });
 
   const out = {
     hasData: buckets.length > 0,
