@@ -35,6 +35,7 @@ import {
   markPendingCompactNotice,
   recordHandoffState,
   resolveCacheReadWeight,
+  resolveOutputWeight,
   saveDetectedLocale,
   unmarkInternalHelper,
 } from './ledger.mjs';
@@ -334,7 +335,12 @@ export async function executeCompactedHandoff({
         summaryMode = `llm:${compacted.model}`;
         const uIn = Number(compacted.usage?.inputTokens) || 0;
         const uCache = Number(compacted.usage?.cacheReadTokens) || 0;
-        compactionCostTokens = Math.round(uIn + resolveCacheReadWeight(compacted.model) * uCache);
+        const uOut = Number(compacted.usage?.outputTokens) || 0;
+        compactionCostTokens = Math.round(
+          uIn
+          + resolveCacheReadWeight(compacted.model) * uCache
+          + resolveOutputWeight(compacted.model) * uOut,
+        );
         handoffMarkdown = formatCompactedHandoffMarkdown({
           conversationId: oldConversationId,
           chainId,
@@ -779,6 +785,8 @@ export function createSidecarServer({
         cacheReset: false,
         idleMinutes: 0,
       };
+      const account = await resolveAccount({ pluginDataDir, env, client: lsClient });
+      let lastModel = '';
       if (convId) {
         const metrics = typeof readMetricsFn === 'function'
           ? readMetricsFn(convId)
@@ -787,7 +795,7 @@ export function createSidecarServer({
             return p ? analyzeTranscript(p) : null;
           })();
         if (metrics && metrics.plannerStepCount > 0) {
-          const account = await resolveAccount({ pluginDataDir, env, client: lsClient });
+          lastModel = metrics.lastModel || '';
           current = {
             hasSession: true,
             contextTokens: metrics.contextTokens,
@@ -797,7 +805,7 @@ export function createSidecarServer({
             idleMinutes: resolveAccountIdleMinutes({
               state,
               conversationId: convId,
-              accountKey: account.known ? buildCacheScopeKey(account.key, metrics.lastModel || '') : '',
+              accountKey: account.known ? buildCacheScopeKey(account.key, lastModel) : '',
               transcriptAnchorMs: metrics.lastAssistantTimestampMs,
               coldIdleMinutes: Number(config.coldIdleMinutes),
             }),
@@ -805,6 +813,7 @@ export function createSidecarServer({
         }
       }
 
+      const nowMs = Date.now();
       const chainId = convId ? (state.chains[convId]?.chainId || state.handoffTargets[convId]?.chainId || '') : '';
       const chainPath = chainId ? resolveChainMarkdownPath(pluginDataDir, chainId) : '';
       let chainSummary = { chainId: '', segmentCount: 0, hasHistory: false };
@@ -819,9 +828,9 @@ export function createSidecarServer({
       }
       const savings = convId
         ? computeSavingsSummary({ pluginDataDir, conversationId: convId, env, readMetricsFn })
-        : { hasData: false, countedHandoffs: 0, savedTokens: 0, savedPct: 0, totalActual: 0, totalBaseline: 0 };
+        : { hasData: false, countedHandoffs: 0, savedTokens: 0, savedPct: 0, quotaMultiplier: 1, totalActual: 0, totalBaseline: 0 };
       const compactingAt = convId ? Number(state.inPlaceCompacting?.[convId]) || 0 : 0;
-      const inPlaceCompacting = compactingAt > 0 && (Date.now() - compactingAt) < 180000;
+      const inPlaceCompacting = compactingAt > 0 && (nowMs - compactingAt) < 180000;
       sendJson(res, 200, {
         locale,
         config,
@@ -1160,7 +1169,11 @@ export function createSidecarServer({
             const cpMetrics = analyzeEntries(parseTranscriptEntries(cpTxPath));
             const cp = cpMetrics.checkpoints.find((c) => Number(c.stepIndex) === cpStepIndex);
             if (cp) {
-              cpCost = Math.round((Number(cp.inputTokens) || 0) + resolveCacheReadWeight(cpMetrics.lastModel) * (Number(cp.cacheReadTokens) || 0));
+              cpCost = Math.round(
+                (Number(cp.inputTokens) || 0)
+                + resolveCacheReadWeight(cpMetrics.lastModel) * (Number(cp.cacheReadTokens) || 0)
+                + resolveOutputWeight(cpMetrics.lastModel) * (Number(cp.outputTokens) || 0),
+              );
             }
           }
           const state = loadState(pluginDataDir);

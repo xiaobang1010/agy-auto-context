@@ -453,6 +453,10 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
         <span id="lbl-savings" class="muted">${initialMsg.totalSaved}</span>
         <span id="val-savings" class="savings-val nums">--</span>
       </div>
+      <div id="quota-row" class="metric-row hidden">
+        <span id="lbl-quota" class="muted">${initialMsg.quotaMultiplierLabel}</span>
+        <span id="val-quota" class="savings-val nums">--</span>
+      </div>
     </div>
   </div>
 
@@ -635,6 +639,7 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     $('title').textContent = msg.productName;
     $('lbl-hit').textContent = msg.cacheHitRate;
     $('lbl-idle').textContent = msg.idleTime;
+    $('lbl-quota').textContent = msg.quotaMultiplierLabel;
     $('lbl-enabled').textContent = msg.autoContinue;
     $('desc-enabled').textContent = msg.autoContinueDesc;
     $('btn-enabled').setAttribute('aria-label', msg.autoContinue);
@@ -798,6 +803,20 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
       valEl.style.color = isSaved ? 'var(--success)' : 'var(--error)';
     } else {
       row.classList.add('hidden');
+    }
+
+    const qRow = $('quota-row');
+    const mult = s && s.hasData && typeof s.quotaMultiplier === 'number' && s.quotaMultiplier > 0
+      ? s.quotaMultiplier
+      : (s && s.hasData && s.totalActual > 0 && s.totalBaseline > 0 ? s.totalBaseline / s.totalActual : 0);
+    if (s && s.hasData && mult > 0) {
+      qRow.classList.remove('hidden');
+      $('lbl-quota').textContent = latestMsg.quotaMultiplierLabel;
+      const qValEl = $('val-quota');
+      qValEl.textContent = mult.toFixed(2) + '×';
+      qValEl.style.color = mult >= 1 ? 'var(--success)' : 'var(--error)';
+    } else {
+      qRow.classList.add('hidden');
     }
   }
 

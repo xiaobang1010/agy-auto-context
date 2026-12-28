@@ -64,6 +64,44 @@ test('account: resolves email once per session generation and re-resolves on swi
   }
 });
 
+test('account: re-resolves email after LS restart even when sessionGeneration resets to 1', async () => {
+  const dir = makeTempDir();
+  try {
+    const client = fakeClient({
+      auth: { hasValidAuth: true, sessionGeneration: '1' },
+      users: [{ email: A }, { email: B }],
+    });
+
+    const beforeRestart = await resolveAccount({
+      pluginDataDir: dir,
+      client,
+      env: { ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:41001', ANTIGRAVITY_CSRF_TOKEN: 'tok-1' },
+    });
+    assert.equal(beforeRestart.key, A);
+    assert.equal(client.calls.user, 1);
+
+    const sameInstance = await resolveAccount({
+      pluginDataDir: dir,
+      client,
+      env: { ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:41001', ANTIGRAVITY_CSRF_TOKEN: 'tok-1' },
+    });
+    assert.equal(sameInstance.key, A);
+    assert.equal(client.calls.user, 1);
+
+    const afterRestart = await resolveAccount({
+      pluginDataDir: dir,
+      client,
+      env: { ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:42002', ANTIGRAVITY_CSRF_TOKEN: 'tok-2' },
+    });
+    assert.equal(afterRestart.key, B);
+    assert.equal(afterRestart.known, true);
+    assert.equal(client.calls.user, 2);
+    assert.equal(loadState(dir).account.email, B);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('account: signed out yields no key, and transport failure keeps the last known account', async () => {
   const dir = makeTempDir();
   try {
