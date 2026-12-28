@@ -1,9 +1,17 @@
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { loadState, saveAccountIdentity } from './ledger.mjs';
 import { createConversationClient } from './ls_client.mjs';
 import { readJsonSafe } from './paths.mjs';
 
 const ACCOUNT_PROBE_TIMEOUT_MS = 1500;
+
+export function buildLsFingerprint(lsAddress = '', csrfToken = '') {
+  const addr = typeof lsAddress === 'string' ? lsAddress.trim() : '';
+  const tok = typeof csrfToken === 'string' ? csrfToken.trim() : '';
+  if (!addr && !tok) return '';
+  return createHash('sha256').update(`${addr}\n${tok}`).digest('hex').slice(0, 16);
+}
 
 function normalizeEmail(value) {
   return typeof value === 'string' ? value.trim().toLowerCase() : '';
@@ -86,7 +94,10 @@ export async function resolveAccount({
   }
 
   const generation = String(auth.sessionGeneration ?? '');
-  if (cachedKey && generation && generation === String(cached.sessionGeneration ?? '')) {
+  const lsFingerprint = buildLsFingerprint(lsAddress, csrfToken);
+  const cachedFingerprint = String(cached?.lsFingerprint ?? '');
+  const sameInstance = lsFingerprint ? cachedFingerprint === lsFingerprint : true;
+  if (cachedKey && sameInstance && generation && generation === String(cached.sessionGeneration ?? '')) {
     return { key: cachedKey, email: cachedKey, known: true };
   }
 
@@ -101,7 +112,7 @@ export async function resolveAccount({
     return { key: cachedKey, email: cachedKey, known: false };
   }
 
-  saveAccountIdentity(pluginDataDir, { email, sessionGeneration: generation, nowMs });
+  saveAccountIdentity(pluginDataDir, { email, sessionGeneration: generation, lsFingerprint, nowMs });
   return { key: email, email, known: true };
 }
 

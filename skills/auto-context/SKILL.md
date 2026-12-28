@@ -17,6 +17,12 @@ node ../../src/cli.mjs status
 ```
 Pass `--conversation <id>` to inspect a specific conversation; otherwise it defaults to `ANTIGRAVITY_CONVERSATION_ID`.
 
+### 1b. Inspect real quota sampling (`remainingFraction` vs tokens)
+```bash
+node ../../src/cli.mjs quota --window weekly --samples true
+```
+Optional flags: `--account <email>`, `--window weekly|5h`, `--samples true`.
+
 ### 2. Update settings
 ```bash
 node ../../src/cli.mjs config --enabled true --native-compact true --hot-max-k 300 --cold-idle-min 45 --cold-min-k 100 --compaction-model same --old-session delete --language auto

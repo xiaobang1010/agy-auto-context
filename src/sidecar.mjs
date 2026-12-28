@@ -48,6 +48,7 @@ import {
   writeJsonAtomic,
 } from './paths.mjs';
 import { hasPendingSentCompact } from './policy.mjs';
+import { sampleQuotaBestEffort, summarizeQuotaSamples } from './quota.mjs';
 import { analyzeEntries, analyzeTranscript, parseTranscriptEntries } from './transcript.mjs';
 import { renderAuxPaneHtml } from './ui.mjs';
 
@@ -56,6 +57,7 @@ const MAX_CONFIG_BODY_BYTES = 16 * 1024;
 const MAX_HANDOFF_BODY_BYTES = 256 * 1024;
 const PENDING_COMPACT_TTL_MS = 30 * 60 * 1000;
 const DEFAULT_PENDING_POLL_MS = 4000;
+const QUOTA_REFRESH_MIN_MS = 30000;
 const QUEUEABLE_PREFLIGHT_REASONS = new Set(['conversation_mismatch', 'window_minimized', 'composer_not_empty']);
 
 export async function hasActiveDescendantConversation(lsClient, rootConversationId, { maxDepth = 4, maxChecks = 24 } = {}) {
@@ -544,6 +546,7 @@ export function createSidecarServer({
   const pendingTurnEndCompacts = new Map();
   let pendingWatchTimer = null;
   let pendingFlushInFlight = false;
+  let lastQuotaRefreshMs = 0;
 
   function stopPendingWatch() {
     if (pendingWatchTimer) {
@@ -779,6 +782,8 @@ export function createSidecarServer({
         cacheReset: false,
         idleMinutes: 0,
       };
+      const account = await resolveAccount({ pluginDataDir, env, client: lsClient });
+      let lastModel = '';
       if (convId) {
         const metrics = typeof readMetricsFn === 'function'
           ? readMetricsFn(convId)
@@ -787,7 +792,7 @@ export function createSidecarServer({
             return p ? analyzeTranscript(p) : null;
           })();
         if (metrics && metrics.plannerStepCount > 0) {
-          const account = await resolveAccount({ pluginDataDir, env, client: lsClient });
+          lastModel = metrics.lastModel || '';
           current = {
             hasSession: true,
             contextTokens: metrics.contextTokens,
@@ -797,13 +802,31 @@ export function createSidecarServer({
             idleMinutes: resolveAccountIdleMinutes({
               state,
               conversationId: convId,
-              accountKey: account.known ? buildCacheScopeKey(account.key, metrics.lastModel || '') : '',
+              accountKey: account.known ? buildCacheScopeKey(account.key, lastModel) : '',
               transcriptAnchorMs: metrics.lastAssistantTimestampMs,
               coldIdleMinutes: Number(config.coldIdleMinutes),
             }),
           };
         }
       }
+
+      const nowMs = Date.now();
+      if (account.known && (nowMs - lastQuotaRefreshMs) >= QUOTA_REFRESH_MIN_MS && typeof lsClient?.retrieveUserQuotaSummary === 'function') {
+        lastQuotaRefreshMs = nowMs;
+        await sampleQuotaBestEffort({
+          pluginDataDir,
+          accountKey: account.key,
+          client: lsClient,
+          conversationId: convId,
+          model: lastModel,
+          totals: null,
+          nowMs,
+        });
+      }
+      const quota = summarizeQuotaSamples({
+        pluginDataDir,
+        accountKey: account.known ? account.key : '',
+      });
 
       const chainId = convId ? (state.chains[convId]?.chainId || state.handoffTargets[convId]?.chainId || '') : '';
       const chainPath = chainId ? resolveChainMarkdownPath(pluginDataDir, chainId) : '';
@@ -821,12 +844,13 @@ export function createSidecarServer({
         ? computeSavingsSummary({ pluginDataDir, conversationId: convId, env, readMetricsFn })
         : { hasData: false, countedHandoffs: 0, savedTokens: 0, savedPct: 0, totalActual: 0, totalBaseline: 0 };
       const compactingAt = convId ? Number(state.inPlaceCompacting?.[convId]) || 0 : 0;
-      const inPlaceCompacting = compactingAt > 0 && (Date.now() - compactingAt) < 180000;
+      const inPlaceCompacting = compactingAt > 0 && (nowMs - compactingAt) < 180000;
       sendJson(res, 200, {
         locale,
         config,
         current,
         savings,
+        quota,
         chainPath: chainPath && existsSync(chainPath) ? chainPath : '',
         chainSummary,
         nativeCompactSupported: Boolean(desktopCompact?.isSupported?.()),
@@ -1207,6 +1231,39 @@ export function createSidecarServer({
       }
       const account = await resolveAccount({ pluginDataDir, env, client: lsClient });
       sendJson(res, 200, account);
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/_internal/quota-sample') {
+      if (!safeTokenEqual(bridgeToken, extractBridgeToken(req))) {
+        sendJson(res, 401, { error: 'unauthorized' });
+        return;
+      }
+      try {
+        const body = await readBodyJson(req, MAX_CONFIG_BODY_BYTES);
+        const convId = typeof body.conversationId === 'string' ? body.conversationId.trim() : '';
+        if (convId && !isValidConversationId(convId)) {
+          sendJson(res, 400, { error: 'invalid conversationId' });
+          return;
+        }
+        const account = await resolveAccount({ pluginDataDir, env, client: lsClient });
+        if (!account.known) {
+          sendJson(res, 200, { ok: true, recorded: false, flushedCount: 0 });
+          return;
+        }
+        const result = await sampleQuotaBestEffort({
+          pluginDataDir,
+          accountKey: account.key,
+          client: lsClient,
+          conversationId: convId,
+          model: typeof body.model === 'string' ? body.model : '',
+          totals: body.totals && typeof body.totals === 'object' ? body.totals : null,
+        });
+        sendJson(res, 200, { ok: true, ...result });
+      } catch (err) {
+        const status = err.statusCode || 502;
+        sendJson(res, status, { error: err.message });
+      }
       return;
     }
 

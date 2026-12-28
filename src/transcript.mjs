@@ -79,6 +79,7 @@ export function analyzeEntries(entries, { nowMs = Date.now() } = {}) {
   const checkpoints = [];
   let totalInputTokens = 0;
   let totalCacheReadTokens = 0;
+  let totalOutputTokens = 0;
   let latestUserEntry = null;
   let latestUserEntryIdx = -1;
   let checkpointCount = 0;
@@ -123,6 +124,7 @@ export function analyzeEntries(entries, { nowMs = Date.now() } = {}) {
 
     totalInputTokens += inputTokens;
     totalCacheReadTokens += cacheReadTokens;
+    totalOutputTokens += outputTokens;
     lastPlannerEntryIdx = i;
     plannerSteps.push({
       stepIndex: Number.isFinite(Number(entry.step_index)) ? Number(entry.step_index) : plannerSteps.length,
@@ -184,6 +186,7 @@ export function analyzeEntries(entries, { nowMs = Date.now() } = {}) {
     hasFreshCheckpoint,
     totalInputTokens,
     totalCacheReadTokens,
+    totalOutputTokens,
     cacheHitRate,
     latestCacheHitRate,
     latestCacheReset,

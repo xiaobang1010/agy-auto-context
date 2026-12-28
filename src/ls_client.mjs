@@ -97,5 +97,9 @@ export function createConversationClient({
       const res = await rpc('GetUserStatus', {}, LANGUAGE_SERVER_SERVICE);
       return res?.userStatus || null;
     },
+    async retrieveUserQuotaSummary() {
+      const res = await rpc('RetrieveUserQuotaSummary', {}, LANGUAGE_SERVER_SERVICE);
+      return res?.response || null;
+    },
   };
 }

@@ -453,6 +453,10 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
         <span id="lbl-savings" class="muted">${initialMsg.totalSaved}</span>
         <span id="val-savings" class="savings-val nums">--</span>
       </div>
+      <div id="quota-row" class="metric-row hidden">
+        <span id="lbl-quota" class="muted">${initialMsg.quotaWeekly}</span>
+        <span id="val-quota" class="nums" style="font-size:12px;">--</span>
+      </div>
     </div>
   </div>
 
@@ -798,6 +802,28 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
       valEl.style.color = isSaved ? 'var(--success)' : 'var(--error)';
     } else {
       row.classList.add('hidden');
+    }
+
+    const q = data.quota;
+    const qRow = $('quota-row');
+    const qBuckets = q && Array.isArray(q.buckets) ? q.buckets : [];
+    const primaryBucket = qBuckets.find((b) => String(b.window || '').toLowerCase() === 'weekly')
+      || qBuckets.find((b) => String(b.window || '').toLowerCase() === '5h')
+      || qBuckets[0]
+      || null;
+    if (primaryBucket) {
+      qRow.classList.remove('hidden');
+      const isWeekly = String(primaryBucket.window || '').toLowerCase() === 'weekly';
+      $('lbl-quota').textContent = isWeekly ? latestMsg.quotaWeekly : latestMsg.quota5h;
+      const remPct = typeof primaryBucket.remainingFraction === 'number'
+        ? (primaryBucket.remainingFraction * 100).toFixed(1) + '%'
+        : '--';
+      const tail = typeof primaryBucket.tokensPer1Pct === 'number' && primaryBucket.tokensPer1Pct > 0
+        ? latestMsg.quotaPerPct.replace('{tokens}', fmtTokens(primaryBucket.tokensPer1Pct))
+        : latestMsg.quotaSampling;
+      $('val-quota').textContent = remPct + ' · ' + tail;
+    } else {
+      qRow.classList.add('hidden');
     }
   }
 

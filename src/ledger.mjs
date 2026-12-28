@@ -463,15 +463,22 @@ function newestAccountTurn(turns) {
   return Object.values(turns).reduce((max, v) => Math.max(max, Number(v) || 0), 0);
 }
 
-export function saveAccountIdentity(pluginDataDir, { email, sessionGeneration = '', nowMs = Date.now() } = {}) {
+export function saveAccountIdentity(pluginDataDir, { email, sessionGeneration = '', lsFingerprint = '', nowMs = Date.now() } = {}) {
   const state = loadState(pluginDataDir);
   const normalized = typeof email === 'string' ? email.trim().toLowerCase() : '';
   if (!normalized) return state;
   const generation = String(sessionGeneration ?? '');
-  if (state.account?.email === normalized && String(state.account?.sessionGeneration ?? '') === generation) {
+  const fingerprint = typeof lsFingerprint === 'string' ? lsFingerprint.trim() : '';
+  if (
+    state.account?.email === normalized
+    && String(state.account?.sessionGeneration ?? '') === generation
+    && String(state.account?.lsFingerprint ?? '') === fingerprint
+  ) {
     return state;
   }
-  state.account = { email: normalized, sessionGeneration: generation, resolvedAt: nowMs };
+  const next = { email: normalized, sessionGeneration: generation, resolvedAt: nowMs };
+  if (fingerprint) next.lsFingerprint = fingerprint;
+  state.account = next;
   writeJsonAtomic(statePath(pluginDataDir), state);
   return state;
 }
