@@ -87,7 +87,7 @@
     <text x="502" y="321" fill="#60a5fa" font-size="11.5" font-weight="500">原会话直达：第 1 段 · 第 2 段 · ... · 打开完整拼接历史 →</text>
 
     <rect x="484" y="350" width="412" height="62" rx="10" fill="#0d1912" stroke="#1e3a2a"/>
-    <text x="502" y="373" fill="#86efac" font-size="11" font-weight="600">本地原始日志实算（2,562 步）· 真实缓存命中率 90.5% → 95.4%</text>
-    <text x="502" y="396" fill="#f4f4f5" font-size="11.5" font-weight="600">含 6× 输出全量实算 · 周额度倍率 1.70×（3 亿级别用出 5.1 亿+）</text>
+    <text x="502" y="373" fill="#86efac" font-size="11" font-weight="600">真实会话实测（2,562 步）· 缓存命中率 90.5% → 95.4%</text>
+    <text x="502" y="396" fill="#f4f4f5" font-size="11.5" font-weight="600">含输出全量核算 · 单位消耗 -41% · 周额度倍率 1.70×</text>
   </g>
 </svg>
