@@ -21,6 +21,7 @@ import {
   markInPlaceCompactPending,
   recordHandoffState,
   resolveCacheReadWeight,
+  resolveOutputWeight,
 } from '../src/ledger.mjs';
 import {
   evaluateHandoff,
@@ -866,8 +867,8 @@ test('ledger: computes cold/hot counterfactual savings, net loss, and zero-step 
       assert.equal(inPlaceSummary.hasData, true);
       assert.equal(inPlaceSummary.countedHandoffs, 1);
       assert.equal(inPlaceSummary.totalBaseline, 62000);
-      assert.equal(inPlaceSummary.totalActual, 57000);
-      assert.equal(inPlaceSummary.savedTokens, 5000);
+      assert.equal(inPlaceSummary.totalActual, 69000);
+      assert.equal(inPlaceSummary.savedTokens, -7000);
 
       const unrelatedSummary = computeSavingsSummary({
         pluginDataDir: inPlaceDir,
@@ -880,6 +881,55 @@ test('ledger: computes cold/hot counterfactual savings, net loss, and zero-step 
     } finally {
       rmSync(inPlaceDir, { recursive: true, force: true });
     }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ledger: includes model-specific output weights in savings, multiplier, and frozen snapshots', () => {
+  assert.equal(resolveOutputWeight('gemini-helium-high'), 6);
+  assert.equal(resolveOutputWeight('gemini-4-neon-high'), 6);
+  assert.equal(resolveOutputWeight('gemini-3-pro'), 6);
+  assert.equal(resolveOutputWeight('gemini-2.5-pro'), 8);
+  assert.equal(resolveOutputWeight('claude-opus-4-6'), 5);
+  assert.equal(resolveOutputWeight(''), 6);
+
+  const dir = mkdtempSync(join(tmpdir(), 'dynctx-output-weight-'));
+  try {
+    appendLedgerEntry(dir, {
+      oldConversationId: 'old-out',
+      newConversationId: 'new-out',
+      triggerType: 'cold',
+      oldContextTokens: 200000,
+      idleMinutes: 60,
+    });
+    const metrics = {
+      plannerSteps: [
+        { stepIndex: 1, model: 'gemini-helium-high', inputTokens: 20000, cacheReadTokens: 0, outputTokens: 5000 },
+        { stepIndex: 2, model: 'gemini-helium-high', inputTokens: 2000, cacheReadTokens: 20000, outputTokens: 5000 },
+      ],
+    };
+    const live = computeSavingsSummary({
+      pluginDataDir: dir,
+      conversationId: 'new-out',
+      readMetricsFn: () => metrics,
+    });
+    assert.equal(live.hasData, true);
+    assert.equal(live.totalActual, 83000);
+    assert.equal(live.totalBaseline, 272000);
+    assert.equal(live.savedTokens, 189000);
+    assert.equal(live.quotaMultiplier, 3.28);
+
+    assert.equal(freezeConversationLedgerMetrics(dir, 'new-out', metrics), true);
+    const frozen = computeSavingsSummary({
+      pluginDataDir: dir,
+      conversationId: 'new-out',
+      readMetricsFn: () => null,
+    });
+    assert.equal(frozen.totalActual, 83000);
+    assert.equal(frozen.totalBaseline, 272000);
+    assert.equal(frozen.savedTokens, 189000);
+    assert.equal(frozen.quotaMultiplier, 3.28);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

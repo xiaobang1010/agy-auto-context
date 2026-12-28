@@ -12,7 +12,6 @@ import {
   resolveSafeTranscriptPath,
 } from './paths.mjs';
 import { classifyTriggerType } from './policy.mjs';
-import { summarizeQuotaSamples } from './quota.mjs';
 import { bridgeInfoPath, executeCompactedHandoff, executePendingCleanup } from './sidecar.mjs';
 import { analyzeEntries, parseTranscriptEntries, resolveEffectiveModel } from './transcript.mjs';
 
@@ -85,21 +84,7 @@ export async function runCli({
     const savings = conversationId && isValidConversationId(conversationId)
       ? computeSavingsSummary({ pluginDataDir, conversationId, env })
       : { hasData: false, countedHandoffs: 0, savedTokens: 0, savedPct: 0, quotaMultiplier: 1, totalActual: 0, totalBaseline: 0 };
-    const quota = summarizeQuotaSamples({
-      pluginDataDir,
-      accountKey: flags.account || state.account?.email || '',
-    });
-    return { ok: true, command: 'status', locale, config, current, chainPath, savings, quota };
-  }
-
-  if (command === 'quota') {
-    const quota = summarizeQuotaSamples({
-      pluginDataDir,
-      accountKey: flags.account || '',
-      window: flags.window || '',
-      includeSamples: parseBoolFlag(flags.samples) === true,
-    });
-    return { ok: true, command: 'quota', ...quota };
+    return { ok: true, command: 'status', locale, config, current, chainPath, savings };
   }
 
   if (command === 'config') {
