@@ -9,9 +9,7 @@ const GEMINI_4_CACHE_READ_WEIGHT = 0.05;
 const GEMINI_4_MODEL_RE = /\bgemini(?:[-_\s]4\b|[-_\s](?:4[-_\s])?(?:neon|carbon|helium|hydrogen|argon)\b)/i;
 const DEFAULT_OUTPUT_WEIGHT = 6;
 const CLAUDE_OUTPUT_WEIGHT = 5;
-const GEMINI_2_5_OUTPUT_WEIGHT = 8;
 const CLAUDE_MODEL_RE = /\b(?:claude|opus|sonnet|haiku)\b/i;
-const GEMINI_2_5_MODEL_RE = /\bgemini[-_\s]*2\.5\b/i;
 
 export function resolveCacheReadWeight(model) {
   const m = typeof model === 'string' ? model.trim() : '';
@@ -24,7 +22,6 @@ export function resolveOutputWeight(model) {
   const m = typeof model === 'string' ? model.trim() : '';
   if (!m) return DEFAULT_OUTPUT_WEIGHT;
   if (CLAUDE_MODEL_RE.test(m)) return CLAUDE_OUTPUT_WEIGHT;
-  if (GEMINI_2_5_MODEL_RE.test(m)) return GEMINI_2_5_OUTPUT_WEIGHT;
   return DEFAULT_OUTPUT_WEIGHT;
 }
 

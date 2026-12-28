@@ -889,8 +889,6 @@ test('ledger: computes cold/hot counterfactual savings, net loss, and zero-step 
 test('ledger: includes model-specific output weights in savings, multiplier, and frozen snapshots', () => {
   assert.equal(resolveOutputWeight('gemini-helium-high'), 6);
   assert.equal(resolveOutputWeight('gemini-4-neon-high'), 6);
-  assert.equal(resolveOutputWeight('gemini-3-pro'), 6);
-  assert.equal(resolveOutputWeight('gemini-2.5-pro'), 8);
   assert.equal(resolveOutputWeight('claude-opus-4-6'), 5);
   assert.equal(resolveOutputWeight(''), 6);
 
