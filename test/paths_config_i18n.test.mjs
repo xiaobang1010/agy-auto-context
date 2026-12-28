@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { installLocalPlugin } from '../scripts/install-local.mjs';
 import { DEFAULT_CONFIG, loadConfig, saveConfig, validateConfig } from '../src/config.mjs';
 import {
   MESSAGES,
@@ -270,4 +271,21 @@ test('i18n: covers all 30 locales with zero emoji, clean product copy, and conve
     idleMinutes: 0,
   });
   assert.ok(completedEn.startsWith('> [!NOTE]  \n> **Dynamic Context · In-place compaction completed** (Context reached 337K)'));
+});
+
+test('install-local: syncs runtime files cleanly and removes stale files from prior installs', () => {
+  const target = mkdtempSync(join(tmpdir(), 'dynctx-install-'));
+  try {
+    mkdirSync(join(target, 'src'), { recursive: true });
+    const staleFile = join(target, 'src', 'stale_removed_module.mjs');
+    writeFileSync(staleFile, 'export const stale = true;\n', 'utf-8');
+
+    const installed = installLocalPlugin({ targetDir: target });
+    assert.equal(installed, target);
+    assert.equal(existsSync(staleFile), false);
+    assert.equal(existsSync(join(target, 'plugin.json')), true);
+    assert.equal(existsSync(join(target, 'src', 'ledger.mjs')), true);
+  } finally {
+    rmSync(target, { recursive: true, force: true });
+  }
 });
