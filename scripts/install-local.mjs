@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -24,6 +24,24 @@ export function resolveInstallTarget(customTarget = '') {
   return resolve(homedir(), '.gemini', 'config', 'plugins', 'agy-auto-context');
 }
 
+function pruneStaleEntries(srcDir, dstDir) {
+  if (!existsSync(dstDir)) return;
+  const srcNames = new Set(readdirSync(srcDir));
+  for (const entry of readdirSync(dstDir, { withFileTypes: true })) {
+    const srcPath = join(srcDir, entry.name);
+    const dstPath = join(dstDir, entry.name);
+    if (!srcNames.has(entry.name)) {
+      try {
+        rmSync(dstPath, { recursive: true, force: true });
+      } catch {}
+      continue;
+    }
+    if (entry.isDirectory() && lstatSync(srcPath).isDirectory()) {
+      pruneStaleEntries(srcPath, dstPath);
+    }
+  }
+}
+
 export function installLocalPlugin({ targetDir = resolveInstallTarget() } = {}) {
   mkdirSync(targetDir, { recursive: true });
   for (const item of RUNTIME_ITEMS) {
@@ -31,6 +49,9 @@ export function installLocalPlugin({ targetDir = resolveInstallTarget() } = {}) 
     const dst = join(targetDir, item);
     if (!existsSync(src)) continue;
     cpSync(src, dst, { recursive: true, force: true });
+    if (lstatSync(src).isDirectory()) {
+      pruneStaleEntries(src, dst);
+    }
   }
   return targetDir;
 }
