@@ -7,7 +7,7 @@ import { runCli } from '../src/cli.mjs';
 import { loadConfig, saveConfig } from '../src/config.mjs';
 import { launchNativeCompact } from '../src/desktop_compact.mjs';
 import { runPreInvocationHook } from '../src/hook.mjs';
-import { loadState } from '../src/ledger.mjs';
+import { appendLedgerEntry, loadState } from '../src/ledger.mjs';
 import { runPostInvocationHook } from '../src/post_hook.mjs';
 import { bridgeInfoPath, hasActiveDescendantConversation, startSidecar } from '../src/sidecar.mjs';
 import { runStopHook } from '../src/stop_hook.mjs';
@@ -1195,7 +1195,7 @@ test('sidecar: /api/state reports cumulative savings across multi-hop cold hando
     assert.equal(data.savings.hasData, true);
     assert.equal(data.savings.countedHandoffs, 2);
     const seg2Saved = (200000 - 20000) + 1 * 0.1 * (200000 - 20000);
-    const seg3Saved = 220000 - 20000;
+    const seg3Saved = 400000 - 20000;
     assert.equal(data.savings.savedTokens, seg2Saved + seg3Saved);
   } finally {
     await handle.close();
@@ -1357,6 +1357,64 @@ test('in-place compact completion queues makeup card for stop and pending_turn_e
     assert.ok(coldRes.injectSteps[0].systemMessage.metadata.user_markdown.includes('已完成原地压缩'));
     assert.ok(coldRes.injectSteps[1].systemMessage.metadata.user_markdown.includes('已自动续接至新会话'));
     assert.equal(loadState(pluginData).pendingCompactNotice[convId], undefined);
+  } finally {
+    await handle.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('sidecar: /api/state aggregates savings and weekly multiplier across all used sessions', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'dynctx-global-savings-'));
+  const appData = join(root, 'appdata');
+  const pluginData = join(root, 'pdata');
+  const env = { ANTIGRAVITY_APP_DATA_DIR: appData, PLUGIN_DATA: pluginData, LANG: 'zh_CN.UTF-8' };
+  const convA = '11111111-1111-4111-8111-111111111111';
+  const convB = '22222222-2222-4222-8222-222222222222';
+  const unused = '33333333-3333-4333-8333-333333333333';
+  const nowIso = new Date().toISOString();
+  writeSampleTranscript(appData, convA, { contextInput: 20000, cacheRead: 0, tsIso: nowIso });
+  writeSampleTranscript(appData, convB, { contextInput: 30000, cacheRead: 0, tsIso: nowIso });
+  writeSampleTranscript(appData, unused, { contextInput: 400000, cacheRead: 0, tsIso: nowIso });
+
+  appendLedgerEntry(pluginData, {
+    oldConversationId: 'aaaaaaaa-0000-4000-8000-000000000001',
+    newConversationId: convA,
+    triggerType: 'cold',
+    oldContextTokens: 200000,
+    idleMinutes: 60,
+  });
+  appendLedgerEntry(pluginData, {
+    oldConversationId: 'bbbbbbbb-0000-4000-8000-000000000002',
+    newConversationId: convB,
+    triggerType: 'cold',
+    oldContextTokens: 300000,
+    idleMinutes: 60,
+  });
+
+  const uiToken = 'ui-tok-global';
+  const handle = await startSidecar({
+    port: 0,
+    uiToken,
+    pluginDataDir: pluginData,
+    env,
+    registerSignals: false,
+  });
+  try {
+    const base = `http://127.0.0.1:${handle.port}`;
+    const resA = await fetch(`${base}/api/state?conversationId=${convA}`, {
+      headers: { 'X-Sidecar-Token': uiToken },
+    });
+    const resNoConv = await fetch(`${base}/api/state`, {
+      headers: { 'X-Sidecar-Token': uiToken },
+    });
+    assert.equal(resA.status, 200);
+    assert.equal(resNoConv.status, 200);
+    const dataA = await resA.json();
+    const dataNoConv = await resNoConv.json();
+    assert.equal(dataA.savings.countedHandoffs, 2);
+    assert.equal(dataA.savings.savedTokens, (200000 - 20000) + (300000 - 30000));
+    assert.equal(dataA.savings.totalActual, dataNoConv.savings.totalActual);
+    assert.equal(dataA.savings.totalBaseline, dataNoConv.savings.totalBaseline);
   } finally {
     await handle.close();
     rmSync(root, { recursive: true, force: true });

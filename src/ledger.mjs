@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { readJsonSafe, resolveChainAssetsDir, resolveSafeTranscriptPath, writeJsonAtomic } from './paths.mjs';
+import { deriveModelWeights } from './quota.mjs';
 import { analyzeTranscript } from './transcript.mjs';
 
 const MAX_LEDGER_ENTRIES = 500;
@@ -10,19 +11,35 @@ const GEMINI_4_MODEL_RE = /\bgemini(?:[-_\s]4\b|[-_\s](?:4[-_\s])?(?:neon|carbon
 const DEFAULT_OUTPUT_WEIGHT = 6;
 const CLAUDE_OUTPUT_WEIGHT = 5;
 const CLAUDE_MODEL_RE = /\b(?:claude|opus|sonnet|haiku)\b/i;
+const NATIVE_AUTO_COMPACT_LIMIT = 512000;
+const NATIVE_POST_COMPACT_TOKENS = 33000;
+const NATIVE_COMPACT_OVERHEAD_TOKENS = 2800;
+const NATIVE_COMPACT_OUTPUT_HOT = 5000;
+const NATIVE_COMPACT_OUTPUT_COLD = 7000;
 
-export function resolveCacheReadWeight(model) {
-  const m = typeof model === 'string' ? model.trim() : '';
+export function resolveCacheReadWeight(model, modelWeights = null) {
+  const m = typeof model === 'string' ? model.trim().toLowerCase() : '';
   if (!m) return DEFAULT_CACHE_READ_WEIGHT;
+  const calibrated = modelWeights?.byModel?.[m]?.cacheReadWeight;
+  if (Number.isFinite(calibrated) && calibrated > 0) return calibrated;
   if (GEMINI_4_MODEL_RE.test(m)) return GEMINI_4_CACHE_READ_WEIGHT;
   return DEFAULT_CACHE_READ_WEIGHT;
 }
 
-export function resolveOutputWeight(model) {
-  const m = typeof model === 'string' ? model.trim() : '';
+export function resolveOutputWeight(model, modelWeights = null) {
+  const m = typeof model === 'string' ? model.trim().toLowerCase() : '';
   if (!m) return DEFAULT_OUTPUT_WEIGHT;
+  const calibrated = modelWeights?.byModel?.[m]?.outputWeight;
+  if (Number.isFinite(calibrated) && calibrated > 0) return calibrated;
   if (CLAUDE_MODEL_RE.test(m)) return CLAUDE_OUTPUT_WEIGHT;
   return DEFAULT_OUTPUT_WEIGHT;
+}
+
+export function resolveModelUnitWeight(model, modelWeights = null) {
+  const m = typeof model === 'string' ? model.trim().toLowerCase() : '';
+  if (!m) return 1;
+  const calibrated = modelWeights?.byModel?.[m]?.unitWeight;
+  return Number.isFinite(calibrated) && calibrated > 0 ? calibrated : 1;
 }
 
 function ledgerPath(pluginDataDir) {
@@ -76,7 +93,7 @@ export function appendLedgerEntry(pluginDataDir, entry) {
   return ledger;
 }
 
-function getEntryStepBounds(entries, index, metrics) {
+function getEntryStepBounds(entries, index) {
   const entry = entries[index];
   const minStep = entry?.mode === 'in_place' && Number.isFinite(Number(entry.afterStepIndex))
     ? Number(entry.afterStepIndex)
@@ -89,25 +106,94 @@ function getEntryStepBounds(entries, index, metrics) {
       break;
     }
   }
-  if (Array.isArray(metrics?.checkpoints)) {
-    for (const cp of metrics.checkpoints) {
-      const idx = Number(cp?.stepIndex);
-      if (Number.isFinite(idx) && idx > minStep && idx < maxStep) {
-        maxStep = idx;
-      }
-    }
-  }
   return { minStep, maxStep };
 }
 
 function sliceEntrySteps(entries, index, metrics) {
   const steps = metrics?.plannerSteps;
   if (!Array.isArray(steps) || steps.length === 0) return [];
-  const { minStep, maxStep } = getEntryStepBounds(entries, index, metrics);
+  const { minStep, maxStep } = getEntryStepBounds(entries, index);
   if (minStep === -Infinity && maxStep === Infinity) return steps;
   return steps.filter((s) => {
     const idx = Number(s?.stepIndex);
     return Number.isFinite(idx) && idx > minStep && idx < maxStep;
+  });
+}
+
+function sliceEntryUntrackedCheckpoints(entries, index, metrics) {
+  const checkpoints = metrics?.checkpoints;
+  if (!Array.isArray(checkpoints) || checkpoints.length === 0) return [];
+  const { minStep, maxStep } = getEntryStepBounds(entries, index);
+  return checkpoints
+    .filter((cp) => {
+      const idx = Number(cp?.stepIndex);
+      return Number.isFinite(idx) && idx > minStep && idx < maxStep;
+    })
+    .sort((a, b) => Number(a.stepIndex) - Number(b.stepIndex));
+}
+
+function resolveCheckpointModel(cp, allSteps, fallbackModel = '') {
+  if (typeof cp?.model === 'string' && cp.model.trim()) return cp.model.trim();
+  const cpIdx = Number(cp?.stepIndex);
+  if (Array.isArray(allSteps) && Number.isFinite(cpIdx)) {
+    for (let i = allSteps.length - 1; i >= 0; i -= 1) {
+      const s = allSteps[i];
+      if (Number(s?.stepIndex) < cpIdx && typeof s?.model === 'string' && s.model.trim()) {
+        return s.model.trim();
+      }
+    }
+  }
+  return fallbackModel;
+}
+
+function computeUntrackedCheckpointsCost(untrackedCps, allSteps, modelWeights = null, fallbackModel = '') {
+  if (!Array.isArray(untrackedCps) || untrackedCps.length === 0) return 0;
+  let total = 0;
+  for (const cp of untrackedCps) {
+    const cpModel = resolveCheckpointModel(cp, allSteps, fallbackModel);
+    const w = resolveCacheReadWeight(cpModel, modelWeights);
+    const ow = resolveOutputWeight(cpModel, modelWeights);
+    const uw = resolveModelUnitWeight(cpModel, modelWeights);
+    total += uw * (
+      (Number(cp?.inputTokens) || 0)
+      + w * (Number(cp?.cacheReadTokens) || 0)
+      + ow * (Number(cp?.outputTokens) || 0)
+    );
+  }
+  return total;
+}
+
+function resolveCompactionModel(entry, metrics, steps) {
+  if (entry?.mode === 'in_place' && Number.isFinite(Number(entry.afterStepIndex))) {
+    const targetIdx = Number(entry.afterStepIndex);
+    const cp = Array.isArray(metrics?.checkpoints)
+      ? metrics.checkpoints.find((c) => Number(c?.stepIndex) === targetIdx)
+      : null;
+    const fromCp = resolveCheckpointModel(cp || { stepIndex: targetIdx }, metrics?.plannerSteps, '');
+    if (fromCp) return fromCp;
+  }
+  if (typeof entry?.summaryMode === 'string' && entry.summaryMode.startsWith('llm:')) {
+    const fromMode = entry.summaryMode.slice(4).trim();
+    if (fromMode) return fromMode;
+  }
+  return steps?.[0]?.model || metrics?.lastModel || '';
+}
+
+function resolvePreTriggerSteps(metrics, beforeStepIndex = Infinity) {
+  const steps = metrics?.plannerSteps;
+  if (!Array.isArray(steps) || steps.length === 0) return [];
+  const checkpoints = Array.isArray(metrics?.checkpoints) ? metrics.checkpoints : [];
+  let lowerBound = -Infinity;
+  for (const cp of checkpoints) {
+    const idx = Number(cp?.stepIndex);
+    if (Number.isFinite(idx) && idx < beforeStepIndex && idx > lowerBound) {
+      lowerBound = idx;
+    }
+  }
+  return steps.filter((s) => {
+    const idx = Number(s?.stepIndex);
+    if (!Number.isFinite(idx)) return lowerBound === -Infinity && beforeStepIndex === Infinity;
+    return idx > lowerBound && idx < beforeStepIndex;
   });
 }
 
@@ -128,7 +214,20 @@ function resolveEntryCompactionCost(
   return Number(entry?.compactionCostTokens) > 0 ? Number(entry.compactionCostTokens) : 0;
 }
 
-function summarizeSteps(steps) {
+function isMidStepCacheMiss(steps, index) {
+  if (index <= 0) return false;
+  const s = steps[index];
+  const inputTokens = Number(s?.inputTokens) || 0;
+  const cacheReadTokens = Number(s?.cacheReadTokens) || 0;
+  if (cacheReadTokens !== 0 || inputTokens < 20000) return false;
+  const prev = steps[index - 1];
+  const prevContext = (Number(prev?.inputTokens) || 0) + (Number(prev?.cacheReadTokens) || 0);
+  const prevModel = typeof prev?.model === 'string' ? prev.model.trim() : '';
+  const curModel = typeof s?.model === 'string' ? s.model.trim() : '';
+  return inputTokens >= prevContext * 0.5 || Boolean(prevModel && curModel && prevModel !== curModel);
+}
+
+function summarizeSteps(steps, modelWeights = null) {
   let actualSteps = 0;
   let outputCost = 0;
   let midCacheMissCount = 0;
@@ -138,41 +237,104 @@ function summarizeSteps(steps) {
     const inputTokens = Number(s.inputTokens) || 0;
     const cacheReadTokens = Number(s.cacheReadTokens) || 0;
     const outputTokens = Number(s.outputTokens) || 0;
-    const stepWeight = resolveCacheReadWeight(s.model);
-    const stepOutputWeight = resolveOutputWeight(s.model);
-    actualSteps += inputTokens + stepWeight * cacheReadTokens;
-    outputCost += stepOutputWeight * outputTokens;
+    const stepWeight = resolveCacheReadWeight(s.model, modelWeights);
+    const stepOutputWeight = resolveOutputWeight(s.model, modelWeights);
+    const unitWeight = resolveModelUnitWeight(s.model, modelWeights);
+    actualSteps += unitWeight * (inputTokens + stepWeight * cacheReadTokens);
+    outputCost += unitWeight * (stepOutputWeight * outputTokens);
     if (i > 0) {
-      let isMidMiss = false;
-      if (cacheReadTokens === 0 && inputTokens >= 20000) {
-        const prev = steps[i - 1];
-        const prevContext = (Number(prev?.inputTokens) || 0) + (Number(prev?.cacheReadTokens) || 0);
-        const prevModel = typeof prev?.model === 'string' ? prev.model.trim() : '';
-        const curModel = typeof s?.model === 'string' ? s.model.trim() : '';
-        if (inputTokens >= prevContext * 0.5 || (prevModel && curModel && prevModel !== curModel)) {
-          midCacheMissCount += 1;
-          isMidMiss = true;
-        }
-      }
-      prefixWeightSum += isMidMiss ? 1 : stepWeight;
+      const isMidMiss = isMidStepCacheMiss(steps, i);
+      if (isMidMiss) midCacheMissCount += 1;
+      prefixWeightSum += unitWeight * (isMidMiss ? 1 : stepWeight);
     }
   }
   const first = steps[0];
   const firstInput = Number(first?.inputTokens) || 0;
   const firstCache = Number(first?.cacheReadTokens) || 0;
-  const firstWeight = resolveCacheReadWeight(first?.model);
-  const firstOutputWeight = resolveOutputWeight(first?.model);
+  const firstWeight = resolveCacheReadWeight(first?.model, modelWeights);
+  const firstOutputWeight = resolveOutputWeight(first?.model, modelWeights);
+  const firstUnitWeight = resolveModelUnitWeight(first?.model, modelWeights);
   return {
     stepCount: steps.length,
     actualSteps,
     outputCost,
-    firstActual: firstInput + firstWeight * firstCache,
+    firstActual: firstUnitWeight * (firstInput + firstWeight * firstCache),
     firstWeight,
     firstOutputWeight,
+    firstUnitWeight,
     seedContext: firstInput + firstCache,
     midCacheMissCount,
     prefixWeightSum,
   };
+}
+
+function replayNative512kSteps(steps, startCtx, isColdEntry, modelWeights = null, untrackedCps = []) {
+  let vCtx = Math.max(0, Number(startCtx) || 0);
+  let baselineInput = 0;
+  let prevStepCtx = 0;
+  let simCompacts = 0;
+  for (let i = 0; i < steps.length; i += 1) {
+    const s = steps[i];
+    const inputTokens = Number(s?.inputTokens) || 0;
+    const cacheReadTokens = Number(s?.cacheReadTokens) || 0;
+    const stepCtx = inputTokens + cacheReadTokens;
+    const stepWeight = resolveCacheReadWeight(s?.model, modelWeights);
+    const stepOutputWeight = resolveOutputWeight(s?.model, modelWeights);
+    const unitWeight = resolveModelUnitWeight(s?.model, modelWeights);
+
+    let crossedCps = [];
+    if (i > 0 && Array.isArray(untrackedCps) && untrackedCps.length > 0) {
+      const prevIdx = Number(steps[i - 1]?.stepIndex);
+      const curIdx = Number(s?.stepIndex);
+      if (Number.isFinite(prevIdx) && Number.isFinite(curIdx)) {
+        crossedCps = untrackedCps.filter((cp) => {
+          const idx = Number(cp?.stepIndex);
+          return Number.isFinite(idx) && idx > prevIdx && idx < curIdx;
+        });
+      }
+    }
+
+    let isCold = false;
+    if (i === 0) {
+      isCold = Boolean(isColdEntry);
+    } else if (crossedCps.length > 0) {
+      const prev = steps[i - 1];
+      const prevModel = typeof prev?.model === 'string' ? prev.model.trim() : '';
+      const curModel = typeof s?.model === 'string' ? s.model.trim() : '';
+      const modelChanged = Boolean(prevModel && curModel && prevModel !== curModel);
+      const cpWasCold = crossedCps.some((cp) => (Number(cp?.cacheReadTokens) || 0) === 0 && (Number(cp?.inputTokens) || 0) >= 20000);
+      const gapMs = (Number(s?.timestampMs) || 0) > 0 && (Number(prev?.timestampMs) || 0) > 0
+        ? (Number(s.timestampMs) - Number(prev.timestampMs))
+        : 0;
+      isCold = modelChanged || cpWasCold || gapMs >= 45 * 60000;
+    } else {
+      isCold = isMidStepCacheMiss(steps, i);
+    }
+
+    const delta = i === 0 || crossedCps.length > 0 ? 0 : Math.max(0, stepCtx - prevStepCtx);
+    prevStepCtx = stepCtx;
+
+    if (vCtx + delta >= NATIVE_AUTO_COMPACT_LIMIT) {
+      const cpCost = isCold
+        ? (vCtx + NATIVE_COMPACT_OVERHEAD_TOKENS + stepOutputWeight * NATIVE_COMPACT_OUTPUT_COLD)
+        : (NATIVE_COMPACT_OVERHEAD_TOKENS + stepWeight * vCtx + stepOutputWeight * NATIVE_COMPACT_OUTPUT_HOT);
+      vCtx = NATIVE_POST_COMPACT_TOKENS + Math.min(delta, NATIVE_AUTO_COMPACT_LIMIT - NATIVE_POST_COMPACT_TOKENS);
+      baselineInput += unitWeight * (cpCost + vCtx);
+      simCompacts += 1;
+      continue;
+    }
+
+    vCtx += delta;
+    if (isCold) {
+      baselineInput += unitWeight * vCtx;
+    } else if (i === 0 || crossedCps.length > 0) {
+      baselineInput += unitWeight * (stepWeight * vCtx);
+    } else {
+      const newInput = Math.min(vCtx, Math.max(delta, inputTokens));
+      baselineInput += unitWeight * (newInput + stepWeight * (vCtx - newInput));
+    }
+  }
+  return { baselineInput, endCtx: vCtx, simCompacts };
 }
 
 function resolveConversationLineage(conversationId, state, ledger) {
@@ -252,9 +414,17 @@ export function freezeConversationLedgerMetrics(pluginDataDir, conversationId, m
     entry.frozenSeedContext = stats.seedContext;
     entry.frozenMidCacheMissCount = stats.midCacheMissCount;
     entry.frozenPrefixWeightSum = stats.prefixWeightSum;
-    const compCost = resolveEntryCompactionCost(entry, metrics, stats.firstWeight, stats.firstOutputWeight);
+    const compModel = resolveCompactionModel(entry, metrics, steps);
+    const compWeight = resolveCacheReadWeight(compModel);
+    const compOutputWeight = resolveOutputWeight(compModel);
+    const compCost = resolveEntryCompactionCost(entry, metrics, compWeight, compOutputWeight);
     if (compCost > 0) {
       entry.compactionCostTokens = Math.round(compCost);
+    }
+    const untrackedCps = sliceEntryUntrackedCheckpoints(ledger.entries, i, metrics);
+    const untrackedCost = computeUntrackedCheckpointsCost(untrackedCps, metrics?.plannerSteps, null, steps[0]?.model || metrics?.lastModel || '');
+    if (untrackedCost > 0) {
+      entry.frozenUntrackedCpCost = Math.round(untrackedCost);
     }
     changed = true;
   }
@@ -530,8 +700,15 @@ export function recordAccountTurn(pluginDataDir, { conversationId, accountKey, t
   return state;
 }
 
-export function computeSavingsSummary({ pluginDataDir, conversationId = '', env = process.env, readMetricsFn = null } = {}) {
+export function computeSavingsSummary({
+  pluginDataDir,
+  conversationId = '',
+  env = process.env,
+  readMetricsFn = null,
+  modelWeights = null,
+} = {}) {
   const ledger = loadLedger(pluginDataDir);
+  const resolvedWeights = modelWeights || deriveModelWeights(pluginDataDir);
   const filterConvId = typeof conversationId === 'string' ? conversationId.trim() : '';
   const state = loadState(pluginDataDir);
   const lineage = filterConvId ? resolveConversationLineage(filterConvId, state, ledger) : null;
@@ -541,6 +718,14 @@ export function computeSavingsSummary({ pluginDataDir, conversationId = '', env 
   let totalActual = 0;
   let totalBaseline = 0;
   let countedHandoffs = 0;
+  const vCtxByConv = new Map();
+  const seenNewConvs = new Set();
+  const countedPreTriggerConvs = new Set();
+  let earliestLedgerMs = Infinity;
+  for (const e of ledger.entries) {
+    const ts = Number(e?.createdAt);
+    if (Number.isFinite(ts) && ts > 0 && ts < earliestLedgerMs) earliestLedgerMs = ts;
+  }
 
   const metricsCache = new Map();
   const getMetrics = (convId, entryChainId = '') => {
@@ -564,6 +749,15 @@ export function computeSavingsSummary({ pluginDataDir, conversationId = '', env 
   for (let i = 0; i < ledger.entries.length; i += 1) {
     const entry = ledger.entries[i];
     if (!entry?.newConversationId) continue;
+    const isHandoffChild = entry.mode !== 'in_place' && entry.oldConversationId !== entry.newConversationId;
+    const rootPreCandidate = entry.mode === 'in_place'
+      ? (!seenNewConvs.has(entry.newConversationId) ? entry.newConversationId : '')
+      : (entry.oldConversationId && !seenNewConvs.has(entry.oldConversationId) ? entry.oldConversationId : '');
+    if (isHandoffChild) {
+      seenNewConvs.add(entry.newConversationId);
+    } else if (entry.mode === 'in_place') {
+      seenNewConvs.add(entry.newConversationId);
+    }
     if (lineage) {
       if (!lineage.has(entry.newConversationId)) continue;
       const cutoff = lineage.get(entry.newConversationId);
@@ -574,9 +768,11 @@ export function computeSavingsSummary({ pluginDataDir, conversationId = '', env 
 
     const metrics = getMetrics(entry.newConversationId, entry.chainId || '');
     const steps = sliceEntrySteps(ledger.entries, i, metrics);
+    const untrackedCps = sliceEntryUntrackedCheckpoints(ledger.entries, i, metrics);
 
     let actualSteps = 0;
     let outputCost = 0;
+    let untrackedCpCost = 0;
     let n = 0;
     let firstActual = null;
     let firstWeight = DEFAULT_CACHE_READ_WEIGHT;
@@ -585,10 +781,20 @@ export function computeSavingsSummary({ pluginDataDir, conversationId = '', env 
     let midCacheMissCount = 0;
     let prefixWeightSum = null;
 
+    const prevKey = entry.oldConversationId || entry.newConversationId;
+    const startCtx = vCtxByConv.has(prevKey) ? vCtxByConv.get(prevKey) : baseCtx;
+    let baselineInput = 0;
+
     if (steps.length > 0) {
-      const stats = summarizeSteps(steps);
+      const stats = summarizeSteps(steps, resolvedWeights);
       actualSteps = stats.actualSteps;
       outputCost = stats.outputCost;
+      untrackedCpCost = computeUntrackedCheckpointsCost(
+        untrackedCps,
+        metrics?.plannerSteps,
+        resolvedWeights,
+        steps[0]?.model || metrics?.lastModel || '',
+      );
       n = stats.stepCount;
       firstActual = stats.firstActual;
       firstWeight = stats.firstWeight;
@@ -596,10 +802,16 @@ export function computeSavingsSummary({ pluginDataDir, conversationId = '', env 
       seedContext = stats.seedContext;
       midCacheMissCount = stats.midCacheMissCount;
       prefixWeightSum = stats.prefixWeightSum;
+      const replay = replayNative512kSteps(steps, startCtx, entry.triggerType === 'cold', resolvedWeights, untrackedCps);
+      baselineInput = replay.baselineInput;
+      vCtxByConv.set(entry.newConversationId, replay.endCtx);
     } else if (Number(entry.frozenStepCount) > 0 && Number.isFinite(Number(entry.frozenActual))) {
       actualSteps = Number(entry.frozenActual);
       if (Number.isFinite(Number(entry.frozenOutputCost)) && Number(entry.frozenOutputCost) > 0) {
         outputCost = Number(entry.frozenOutputCost);
+      }
+      if (Number.isFinite(Number(entry.frozenUntrackedCpCost)) && Number(entry.frozenUntrackedCpCost) > 0) {
+        untrackedCpCost = Number(entry.frozenUntrackedCpCost);
       }
       n = Number(entry.frozenStepCount);
       if (Number.isFinite(Number(entry.frozenFirstWeight)) && Number(entry.frozenFirstWeight) > 0) {
@@ -618,30 +830,60 @@ export function computeSavingsSummary({ pluginDataDir, conversationId = '', env 
       if (Number.isFinite(Number(entry.frozenPrefixWeightSum)) && Number(entry.frozenPrefixWeightSum) >= 0) {
         prefixWeightSum = Number(entry.frozenPrefixWeightSum);
       }
+      const firstBase = entry.triggerType === 'cold' ? startCtx : firstWeight * startCtx;
+      if (firstActual !== null && seedContext !== null) {
+        const repeatSteps = Math.max(0, n - 1);
+        const avoidedPrefix = Math.max(0, startCtx - seedContext);
+        const effectivePrefixWeight = prefixWeightSum !== null
+          ? prefixWeightSum
+          : (repeatSteps - Math.min(repeatSteps, midCacheMissCount)) * firstWeight + Math.min(repeatSteps, midCacheMissCount);
+        const prefixBase = effectivePrefixWeight * avoidedPrefix;
+        baselineInput = firstBase + (actualSteps - firstActual) + prefixBase;
+      } else {
+        baselineInput = entry.triggerType === 'cold'
+          ? startCtx + Math.max(0, n - 1) * firstWeight * startCtx
+          : n * firstWeight * startCtx;
+      }
+      vCtxByConv.set(entry.newConversationId, startCtx);
     } else {
       continue;
     }
 
-    const compactionCost = resolveEntryCompactionCost(entry, metrics, firstWeight, firstOutputWeight);
-    const actual = actualSteps + outputCost + compactionCost;
-    const firstBase = entry.triggerType === 'cold' ? baseCtx : firstWeight * baseCtx;
-    let baselineInput = 0;
-    if (firstActual !== null && seedContext !== null) {
-      const repeatSteps = Math.max(0, n - 1);
-      const avoidedPrefix = Math.max(0, baseCtx - seedContext);
-      const effectivePrefixWeight = prefixWeightSum !== null
-        ? prefixWeightSum
-        : (repeatSteps - Math.min(repeatSteps, midCacheMissCount)) * firstWeight + Math.min(repeatSteps, midCacheMissCount);
-      const prefixBase = effectivePrefixWeight * avoidedPrefix;
-      baselineInput = firstBase + (actualSteps - firstActual) + prefixBase;
-    } else {
-      baselineInput = entry.triggerType === 'cold'
-        ? baseCtx + Math.max(0, n - 1) * firstWeight * baseCtx
-        : n * firstWeight * baseCtx;
-    }
+    const compModel = resolveCompactionModel(entry, metrics, steps);
+    const compWeight = resolveCacheReadWeight(compModel, resolvedWeights);
+    const compOutputWeight = resolveOutputWeight(compModel, resolvedWeights);
+    const compUnitWeight = resolveModelUnitWeight(compModel, resolvedWeights);
+    const compactionCost = compUnitWeight * resolveEntryCompactionCost(entry, metrics, compWeight, compOutputWeight);
+    const actual = actualSteps + outputCost + compactionCost + untrackedCpCost;
     const baseline = baselineInput + outputCost;
 
     if (baseline <= 0) continue;
+
+    if (rootPreCandidate && !countedPreTriggerConvs.has(rootPreCandidate)) {
+      const rootMetrics = rootPreCandidate === entry.newConversationId
+        ? metrics
+        : getMetrics(rootPreCandidate, entry.chainId || rootPreCandidate);
+      const beforeIdx = entry.mode === 'in_place' && Number.isFinite(Number(entry.afterStepIndex))
+        ? Number(entry.afterStepIndex)
+        : Infinity;
+      const preSteps = resolvePreTriggerSteps(rootMetrics, beforeIdx);
+      if (preSteps.length > 0) {
+        const lastPreTs = Number(preSteps[preSteps.length - 1]?.timestampMs) || 0;
+        const isActiveEra = lastPreTs === 0
+          || !Number.isFinite(earliestLedgerMs)
+          || lastPreTs >= earliestLedgerMs - 6 * 3600000;
+        if (isActiveEra) {
+          const preStats = summarizeSteps(preSteps, resolvedWeights);
+          const preCost = preStats.actualSteps + preStats.outputCost;
+          if (preCost > 0) {
+            totalActual += preCost;
+            totalBaseline += preCost;
+          }
+        }
+      }
+      countedPreTriggerConvs.add(rootPreCandidate);
+    }
+
     totalActual += actual;
     totalBaseline += baseline;
     countedHandoffs += 1;

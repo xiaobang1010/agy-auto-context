@@ -5,8 +5,10 @@ import { buildCacheScopeKey, resolveAccount, resolveAccountAnchor } from './acco
 import { loadConfig } from './config.mjs';
 import { detectLocale, formatInPlaceTurnEndNoticeMarkdown } from './i18n.mjs';
 import { loadState, recordAccountTurn } from './ledger.mjs';
+import { createConversationClient } from './ls_client.mjs';
 import { ensureDir, readJsonSafe, resolvePluginDataDir, resolveSafeTranscriptPath } from './paths.mjs';
 import { evaluatePostInvocationCompact } from './policy.mjs';
+import { sampleQuotaBestEffort, sampleQuotaViaBridge } from './quota.mjs';
 import { bridgeInfoPath } from './sidecar.mjs';
 import { analyzeEntries, parseTranscriptEntries } from './transcript.mjs';
 
@@ -36,7 +38,7 @@ export async function runPostInvocationHook({
     if (!config.enabled) return {};
 
     let state = loadState(pluginDataDir);
-    if (state.internalHelpers?.[conversationId]) return {};
+    const isInternalHelper = Boolean(state.internalHelpers?.[conversationId]);
 
     const transcriptPath = resolveSafeTranscriptPath({
       conversationId,
@@ -51,13 +53,53 @@ export async function runPostInvocationHook({
 
     const account = await resolveAccount({ pluginDataDir, env, fetchImpl, nowMs });
     const scopeKey = account.known ? buildCacheScopeKey(account.key, metrics.lastModel || '') : '';
-    if (!isSubagent && account.known && scopeKey && metrics.lastAssistantTimestampMs > 0) {
+    if (!isInternalHelper && !isSubagent && account.known && scopeKey && metrics.lastAssistantTimestampMs > 0) {
       state = recordAccountTurn(pluginDataDir, {
         conversationId,
         accountKey: scopeKey,
         timestampMs: metrics.lastAssistantTimestampMs,
       });
     }
+    const bridge = readJsonSafe(bridgeInfoPath(pluginDataDir), null);
+    const hasUsage = Object.keys(metrics.usageByModel || {}).length > 0;
+    if (account.known && hasUsage) {
+      const totals = {
+        input: metrics.totalInputTokens,
+        cacheRead: metrics.totalCacheReadTokens,
+        output: metrics.totalOutputTokens,
+        steps: metrics.plannerStepCount,
+      };
+      if (env.ANTIGRAVITY_LS_ADDRESS && env.ANTIGRAVITY_CSRF_TOKEN) {
+        const lsClient = createConversationClient({
+          lsAddress: env.ANTIGRAVITY_LS_ADDRESS,
+          csrfToken: env.ANTIGRAVITY_CSRF_TOKEN,
+          fetchImpl,
+          timeoutMs: 1500,
+        });
+        await sampleQuotaBestEffort({
+          pluginDataDir,
+          accountKey: account.key,
+          client: lsClient,
+          conversationId,
+          model: metrics.lastModel || '',
+          totals,
+          modelTotals: metrics.usageByModel,
+          firstUsageTimestampMs: metrics.firstUsageTimestampMs,
+          nowMs,
+        });
+      } else {
+        await sampleQuotaViaBridge({
+          bridge,
+          conversationId,
+          model: metrics.lastModel || '',
+          totals,
+          modelTotals: metrics.usageByModel,
+          firstUsageTimestampMs: metrics.firstUsageTimestampMs,
+          fetchImpl,
+        });
+      }
+    }
+    if (isInternalHelper) return {};
     if (!config.nativeCompact) return {};
 
     const { anchorMs, cacheCold } = resolveAccountAnchor({
@@ -79,7 +121,6 @@ export async function runPostInvocationHook({
     });
     if (!decision.shouldCompact) return {};
 
-    const bridge = readJsonSafe(bridgeInfoPath(pluginDataDir), null);
     if (!bridge || !bridge.port || !bridge.token) {
       logPostHook(pluginDataDir, `bridge unavailable for ${conversationId}`);
       return {};
