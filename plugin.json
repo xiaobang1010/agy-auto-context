@@ -1,7 +1,7 @@
 {
   "name": "dynamic-context",
   "displayName": "Dynamic Context",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "logo": "assets/logo.svg",
   "description": "Real raw-log cache hit rate and full-cost weekly quota multiplier for Antigravity, with turn-end native /compact, zero-token @conversation handoff, and stitched history.",
   "repository": "https://github.com/xiaobang1010/agy-auto-context",
