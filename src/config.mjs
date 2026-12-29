@@ -14,6 +14,7 @@ export const OLD_SESSION_ACTIONS = Object.freeze(['archive', 'keep', 'delete']);
 export const DEFAULT_CONFIG = Object.freeze({
   enabled: true,
   nativeCompact: true,
+  checkUpdates: true,
   hotMaxContextK: 300,
   coldIdleMinutes: 45,
   coldMinContextK: 100,
@@ -49,6 +50,13 @@ export function validateConfig(input, { partial = false, base = DEFAULT_CONFIG }
       return { ok: false, code: 'INVALID_NATIVE_COMPACT', error: 'nativeCompact must be a boolean' };
     }
     merged.nativeCompact = input.nativeCompact;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(input, 'checkUpdates')) {
+    if (typeof input.checkUpdates !== 'boolean') {
+      return { ok: false, code: 'INVALID_CHECK_UPDATES', error: 'checkUpdates must be a boolean' };
+    }
+    merged.checkUpdates = input.checkUpdates;
   }
 
   for (const field of ['hotMaxContextK', 'coldIdleMinutes', 'coldMinContextK']) {
@@ -129,6 +137,7 @@ export function loadConfig(pluginDataDir) {
   const safe = { ...DEFAULT_CONFIG };
   if (typeof raw.enabled === 'boolean') safe.enabled = raw.enabled;
   if (typeof raw.nativeCompact === 'boolean') safe.nativeCompact = raw.nativeCompact;
+  if (typeof raw.checkUpdates === 'boolean') safe.checkUpdates = raw.checkUpdates;
   for (const field of ['hotMaxContextK', 'coldIdleMinutes', 'coldMinContextK']) {
     const n = parseFiniteNumber(raw[field]);
     const lim = CONFIG_LIMITS[field];

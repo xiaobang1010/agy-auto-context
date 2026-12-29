@@ -65,7 +65,7 @@ cd agy-auto-context && node ./scripts/install-local.mjs
 
 Syncs cleanly to `~/.gemini/config/plugins/agy-auto-context/` without touching `~/.gemini/config/config.json`. Restart or reload plugins in Antigravity App to pin the **Dynamic Context** icon to the top-right toolbar.
 
-- **Update**: `git pull && node ./scripts/install-local.mjs`, then reload plugins.
+- **Update**: When a new stable GitHub Release is published, the bottom Version row in the side panel quietly surfaces a one-click SHA-256 verified update button (checks read-only once every 24h, can be disabled via `cli.mjs config --check-updates false`, never uploads local data); you can also ask the assistant to update or run `git pull && node ./scripts/install-local.mjs`, then reload plugins.
 - **Uninstall**: Remove `~/.gemini/config/plugins/agy-auto-context` and reload plugins.
 
 ## Usage & Tests

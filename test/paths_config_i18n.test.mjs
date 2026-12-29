@@ -84,6 +84,7 @@ test('config: validates ranges, cross-field bounds, and atomic persistence', () 
       coldMinContextK: 120,
       enabled: false,
       nativeCompact: false,
+      checkUpdates: false,
       compactionModel: 'pro',
       oldSessionAction: 'archive',
     });
@@ -92,6 +93,7 @@ test('config: validates ranges, cross-field bounds, and atomic persistence', () 
     assert.equal(saved.coldMinContextK, 120);
     assert.equal(saved.enabled, false);
     assert.equal(saved.nativeCompact, false);
+    assert.equal(saved.checkUpdates, false);
     assert.equal(saved.compactionModel, 'pro');
     assert.equal(saved.oldSessionAction, 'archive');
     assert.deepEqual(loadConfig(dir), saved);
@@ -99,6 +101,10 @@ test('config: validates ranges, cross-field bounds, and atomic persistence', () 
     const badNative = validateConfig({ nativeCompact: 'yes' }, { partial: true });
     assert.equal(badNative.ok, false);
     assert.equal(badNative.code, 'INVALID_NATIVE_COMPACT');
+
+    const badCheckUpdates = validateConfig({ checkUpdates: 'yes' }, { partial: true });
+    assert.equal(badCheckUpdates.ok, false);
+    assert.equal(badCheckUpdates.code, 'INVALID_CHECK_UPDATES');
 
     const badModel = validateConfig({ compactionModel: 'invalid-model' }, { partial: true });
     assert.equal(badModel.ok, false);

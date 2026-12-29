@@ -65,7 +65,7 @@ cd agy-auto-context && node ./scripts/install-local.mjs
 
 安装脚本会干净同步至 `~/.gemini/config/plugins/agy-auto-context/`，不修改 `~/.gemini/config/config.json`。重载插件或重启客户端后即可在右上角工具栏看到 **Dynamic Context** 图标。
 
-- **更新**：`git pull && node ./scripts/install-local.mjs` 后重载插件。
+- **更新**：有新稳定版发布时，右侧面板底部「版本更新」行会安静提示并支持**一键校验更新**（每 24 小时只读检查一次 GitHub Releases，可通过 `cli.mjs config --check-updates false` 关闭，绝不上传任何本地数据）；也可在对话内让助手执行更新，或手动运行 `git pull && node ./scripts/install-local.mjs` 后重载插件。
 - **卸载**：删除 `~/.gemini/config/plugins/agy-auto-context` 目录并重载插件。
 
 ## 使用与测试
