@@ -27,7 +27,7 @@ node ../../src/cli.mjs config --enabled true --native-compact true --check-updat
 - `--hot-max-k`: `100` to `2000`
 - `--cold-idle-min`: `10` to `1440`
 - `--cold-min-k`: `50` to `2000` (must be `<= --hot-max-k`)
-- `--compaction-model`: `same` (default, matches current conversation model), `flash`, `pro`, `flash_lite`, or `local`
+- `--compaction-model`: `same` (default, matches current conversation model) or any model ID available on your account (e.g. `gemini-4-neon-high`, `claude-sonnet-5-5-medium`)
 - `--old-session`: `archive` (default, archives old shell and hides from `@conversation:` mentions while preserving full chain), `delete`, or `keep`
 - `--language`: `auto` or any of the 30 supported locales
 

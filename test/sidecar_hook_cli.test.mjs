@@ -9,7 +9,7 @@ import { loadConfig, saveConfig } from '../src/config.mjs';
 import { launchNativeCompact } from '../src/desktop_compact.mjs';
 import { runPreInvocationHook } from '../src/hook.mjs';
 import { appendLedgerEntry, clearPendingCleanup, loadState, recordHandoffState } from '../src/ledger.mjs';
-import { createConversationClient, HIDDEN_MENTION_TAG } from '../src/ls_client.mjs';
+import { createConversationClient, extractAvailableModels, HIDDEN_MENTION_TAG } from '../src/ls_client.mjs';
 import { runPostInvocationHook } from '../src/post_hook.mjs';
 import {
   backfillArchivedChapterTitles,
@@ -60,7 +60,28 @@ test('sidecar: enforces dual-token auth, SafeContentFrame HTML, locale sync, and
   const createCalls = [];
   const archiveCalls = [];
   const deleteCalls = [];
+  let userStatusCalls = 0;
   const mockLsClient = {
+    async getAuthStatus() {
+      return { hasValidAuth: true, sessionGeneration: 'gen-1' };
+    },
+    async getUserStatus() {
+      userStatusCalls += 1;
+      return {
+        email: 'user@example.com',
+        cascadeModelConfigData: {
+          clientModelConfigs: [
+            { label: 'Claude Sonnet 5.5 (Medium)', modelId: 'claude-sonnet-5-5-medium', modelOrAlias: { model: 'MODEL_PLACEHOLDER_M404' } },
+            { label: 'Disabled Model', modelId: 'disabled-model', disabled: true },
+            { label: 'Gemini Neon (High)', modelId: 'gemini-4-neon-high', modelOrAlias: { model: 'MODEL_PLACEHOLDER_M532' } },
+            { label: 'Legacy Placeholder', modelOrAlias: { model: 'MODEL_PLACEHOLDER_M999' } },
+          ],
+          clientModelSorts: [
+            { name: 'Recommended', groups: [{ modelLabels: ['Gemini Neon (High)', 'Claude Sonnet 5.5 (Medium)'] }] },
+          ],
+        },
+      };
+    },
     async getConversation(id) {
       if (id === '99999999-9999-9999-9999-999999999999') {
         return { id, state: { runState: 'RUN_STATE_IDLE' } };
@@ -124,6 +145,11 @@ test('sidecar: enforces dual-token auth, SafeContentFrame HTML, locale sync, and
     assert.equal(html.includes('btn-hist-sort'), true);
     assert.equal(html.includes('btn-hist-expand'), true);
     assert.equal(html.includes('buildSegmentCitation'), true);
+    assert.equal(html.includes('value="flash"'), false);
+    assert.equal(html.includes('value="pro"'), false);
+    assert.equal(html.includes('value="flash_lite"'), false);
+    assert.equal(html.includes('value="local"'), false);
+    assert.equal(html.includes('本地规则'), false);
     const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
     assert.ok(scriptMatch && scriptMatch[1]);
     assert.doesNotThrow(() => new Function(scriptMatch[1]));
@@ -143,6 +169,16 @@ test('sidecar: enforces dual-token auth, SafeContentFrame HTML, locale sync, and
     assert.equal(stateRes.status, 200);
     const stateJson = await stateRes.json();
     assert.equal(stateJson.locale, 'zh-CN');
+    assert.deepEqual(stateJson.availableModels, [
+      { id: 'gemini-4-neon-high', label: 'Gemini Neon (High)' },
+      { id: 'claude-sonnet-5-5-medium', label: 'Claude Sonnet 5.5 (Medium)' },
+      { id: 'MODEL_PLACEHOLDER_M999', label: 'Legacy Placeholder' },
+    ]);
+    assert.equal(userStatusCalls, 2);
+    assert.deepEqual(
+      extractAvailableModels({ cascadeModelConfigData: { clientModelConfigs: [{ label: 'Disabled', modelId: 'x', disabled: true }] } }),
+      [],
+    );
     assert.equal(stateJson.current.hasSession, true);
     assert.equal(stateJson.current.contextTokens, 192000);
     assert.equal(stateJson.savings.hasData, false);
@@ -297,7 +333,7 @@ test('hook and cli: terminates on threshold, stays on repeat message, and fails 
     ANTIGRAVITY_CONVERSATION_ID: convId,
   };
 
-  saveConfig(pluginData, { compactionModel: 'local', oldSessionAction: 'delete', nativeCompact: false });
+  saveConfig(pluginData, { compactionModel: 'same', oldSessionAction: 'delete', nativeCompact: false });
 
   let createdCount = 0;
   const deletedConvs = [];
@@ -388,12 +424,12 @@ test('hook and cli: terminates on threshold, stays on repeat message, and fails 
     assert.equal(cliStatus.current.contextTokens, 150000);
 
     const cliCfg = await runCli({
-      argv: ['node', 'cli.mjs', 'config', '--hot-max-k', '280', '--compaction-model', 'local', '--old-session', 'delete', '--native-compact', 'true'],
+      argv: ['node', 'cli.mjs', 'config', '--hot-max-k', '280', '--compaction-model', 'claude-sonnet-5-5-medium', '--old-session', 'delete', '--native-compact', 'true'],
       env,
     });
     assert.equal(cliCfg.ok, true);
     assert.equal(cliCfg.config.hotMaxContextK, 280);
-    assert.equal(cliCfg.config.compactionModel, 'local');
+    assert.equal(cliCfg.config.compactionModel, 'claude-sonnet-5-5-medium');
     assert.equal(cliCfg.config.oldSessionAction, 'delete');
     assert.equal(cliCfg.config.nativeCompact, true);
 
@@ -482,7 +518,7 @@ test('in-place native compact: runs at turn end, queues on window switch, never 
     PLUGIN_DATA: pluginData,
     ANTIGRAVITY_CONVERSATION_ID: convId,
   };
-  saveConfig(pluginData, { nativeCompact: true, compactionModel: 'local', oldSessionAction: 'keep' });
+  saveConfig(pluginData, { nativeCompact: true, compactionModel: 'same', oldSessionAction: 'keep' });
 
   let preflightResult = { ok: true, composerEmpty: true, windowTitle: 'Live Task' };
   let activeTitlesResult = { ok: true, titles: ['Other Conversation'] };
@@ -512,9 +548,15 @@ test('in-place native compact: runs at turn end, queues on window switch, never 
         state: { runState: 'RUN_STATE_IDLE' },
       };
     },
-    async createConversation() {
+    async createConversation(payload) {
+      if (Array.isArray(payload?.tags) && payload.tags.includes('dynamic-context-summarizer')) {
+        return { id: '77777777-7777-7777-7777-777777777770' };
+      }
       createdFallbackCount += 1;
       return { id: '77777777-7777-7777-7777-777777777777' };
+    },
+    async deleteConversation() {
+      return {};
     },
   };
 
@@ -524,6 +566,7 @@ test('in-place native compact: runs at turn end, queues on window switch, never 
     pluginDataDir: pluginData,
     lsClient: mockLsClient,
     env,
+    compactorOptions: { timeoutMs: 25, pollIntervalMs: 5 },
     desktopCompact: mockDriver,
     pendingPollIntervalMs: 35,
     registerSignals: false,
@@ -547,7 +590,7 @@ test('in-place native compact: runs at turn end, queues on window switch, never 
     assert.equal(createdFallbackCount, 0);
     assert.equal(launchedJobs.length, 0);
 
-    saveConfig(pluginData, { nativeCompact: false, compactionModel: 'local', oldSessionAction: 'keep' });
+    saveConfig(pluginData, { nativeCompact: false, compactionModel: 'same', oldSessionAction: 'keep' });
     const hotPreDisabledNative = await runPreInvocationHook({
       stdinPayload: {
         conversationId: convId,
@@ -810,7 +853,7 @@ test('handoff: inherits pinned, starred, and group annotations and fails open on
   writeSampleTranscript(appData, failConvId, { contextInput: 20000, cacheRead: 130000, tsIso });
 
   const env = { ANTIGRAVITY_APP_DATA_DIR: appData, PLUGIN_DATA: pluginData };
-  saveConfig(pluginData, { compactionModel: 'local', oldSessionAction: 'keep', nativeCompact: false });
+  saveConfig(pluginData, { compactionModel: 'same', oldSessionAction: 'keep', nativeCompact: false });
 
   const annotationUpdates = [];
   let seq = 0;
@@ -916,7 +959,7 @@ test('in-place compact: skips active subagents, deduplicates compact_not_started
   });
 
   const env = { ANTIGRAVITY_APP_DATA_DIR: appData, PLUGIN_DATA: pluginData };
-  saveConfig(pluginData, { nativeCompact: true, compactionModel: 'local', oldSessionAction: 'keep' });
+  saveConfig(pluginData, { nativeCompact: true, compactionModel: 'same', oldSessionAction: 'keep' });
 
   let childState = 'RUN_STATE_RUNNING';
   let grandChildState = 'RUN_STATE_IDLE';

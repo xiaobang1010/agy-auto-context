@@ -13,7 +13,7 @@ import {
   readChainSegments,
   stripContinuationTitle,
 } from '../src/chain.mjs';
-import { compactConversationWithModel } from '../src/compactor.mjs';
+import { compactConversationWithModel, resolveCompactionModel } from '../src/compactor.mjs';
 import { DEFAULT_CONFIG } from '../src/config.mjs';
 import {
   buildCompactTranscriptInput,
@@ -716,19 +716,23 @@ test('chain and compactor: stitches multi-hop segments and always deletes epheme
       },
     };
 
+    assert.equal(resolveCompactionModel({ configuredModel: 'same', conversationModel: 'gemini-4-neon-high' }), 'gemini-4-neon-high');
+    assert.equal(resolveCompactionModel({ configuredModel: 'claude-sonnet-5-5-medium', conversationModel: 'gemini-4-neon-high' }), 'claude-sonnet-5-5-medium');
+    assert.equal(resolveCompactionModel({ configuredModel: 'local', conversationModel: 'gemini-4-neon-high' }), 'gemini-4-neon-high');
+
     const summaryText = '## 1. Core Goal & User Requirements\nFull compaction checkpoint covering all requirements, decisions, files, and next steps.';
     const res = await compactConversationWithModel({
       lsClient: mockClient,
       entries: [{ type: 'USER_INPUT', content: '<USER_REQUEST>\nKeep quality aligned\n</USER_REQUEST>' }],
       oldTitle: 'Quality Test',
       locale: 'zh-CN',
-      configuredModel: 'flash',
+      configuredModel: 'claude-sonnet-5-5-medium',
       pollIntervalMs: 10,
       timeoutMs: 2000,
       readHelperReplyFn: () => ({ text: summaryText, usage: { inputTokens: 12000 } }),
     });
     assert.equal(res.ok, true);
-    assert.equal(res.model, 'flash');
+    assert.equal(res.model, 'claude-sonnet-5-5-medium');
     assert.equal(res.summary, summaryText);
     assert.equal(createdPayload.projectId, undefined);
     assert.deepEqual(deletedHelpers, ['cccccccc-1111-2222-3333-444444444444']);
