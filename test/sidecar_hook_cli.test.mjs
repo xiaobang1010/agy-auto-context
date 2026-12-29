@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { appendSegmentToChain } from '../src/chain.mjs';
 import { runCli } from '../src/cli.mjs';
 import { loadConfig, saveConfig } from '../src/config.mjs';
 import { launchNativeCompact } from '../src/desktop_compact.mjs';
@@ -10,7 +11,13 @@ import { runPreInvocationHook } from '../src/hook.mjs';
 import { appendLedgerEntry, clearPendingCleanup, loadState, recordHandoffState } from '../src/ledger.mjs';
 import { createConversationClient, HIDDEN_MENTION_TAG } from '../src/ls_client.mjs';
 import { runPostInvocationHook } from '../src/post_hook.mjs';
-import { backfillArchivedMentionTags, bridgeInfoPath, hasActiveDescendantConversation, startSidecar } from '../src/sidecar.mjs';
+import {
+  backfillArchivedChapterTitles,
+  backfillArchivedMentionTags,
+  bridgeInfoPath,
+  hasActiveDescendantConversation,
+  startSidecar,
+} from '../src/sidecar.mjs';
 import { runStopHook } from '../src/stop_hook.mjs';
 
 const EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
@@ -71,8 +78,8 @@ test('sidecar: enforces dual-token auth, SafeContentFrame HTML, locale sync, and
       }
       return { id: '22222222-2222-2222-2222-222222222222' };
     },
-    async archiveConversation(id) {
-      archiveCalls.push(id);
+    async archiveConversation(id, opts) {
+      archiveCalls.push({ id, opts });
       return {};
     },
     async deleteConversation(id) {
@@ -114,6 +121,12 @@ test('sidecar: enforces dual-token auth, SafeContentFrame HTML, locale sync, and
     assert.equal(html.includes('noActiveSession'), true);
     assert.equal(html.includes('visibilitychange'), true);
     assert.equal(html.includes('beforeunload'), true);
+    assert.equal(html.includes('btn-hist-sort'), true);
+    assert.equal(html.includes('btn-hist-expand'), true);
+    assert.equal(html.includes('buildSegmentCitation'), true);
+    const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+    assert.ok(scriptMatch && scriptMatch[1]);
+    assert.doesNotThrow(() => new Function(scriptMatch[1]));
     assert.equal(html.includes('agy-auto-context'), false);
     assert.equal(html.includes('上下文省流'), false);
     assert.equal(html.includes('阈值设置'), false);
@@ -206,11 +219,15 @@ test('sidecar: enforces dual-token auth, SafeContentFrame HTML, locale sync, and
     assert.equal(newStateJson.chainSummary.hasHistory, true);
     assert.equal(newStateJson.chainSummary.segmentCount, 2);
     await new Promise((r) => setTimeout(r, 60));
-    assert.deepEqual(archiveCalls, [convId]);
+    assert.equal(archiveCalls.length, 1);
+    assert.equal(archiveCalls[0].id, convId);
+    assert.ok(archiveCalls[0].opts?.title?.startsWith('DarwinADE 桌面壳 · #01 · '));
+    assert.ok(archiveCalls[0].opts?.title?.includes('Refactor layout'));
     assert.deepEqual(deleteCalls, ['99999999-9999-9999-9999-999999999999']);
     assert.equal(existsSync(handoffData.chainPath), true);
     assert.equal(loadState(pluginData).pendingCleanup['22222222-2222-2222-2222-222222222222'], undefined);
     assert.equal(loadState(pluginData).cleanedUp[convId]?.mentionsHidden, true);
+    assert.equal(loadState(pluginData).cleanedUp[convId]?.chapterRenamed, true);
 
     assert.equal((await fetch(`${base}/api/chain?conversationId=22222222-2222-2222-2222-222222222222`)).status, 401);
     const chainRes = await fetch(`${base}/api/chain?conversationId=22222222-2222-2222-2222-222222222222`, {
@@ -222,6 +239,12 @@ test('sidecar: enforces dual-token auth, SafeContentFrame HTML, locale sync, and
     assert.equal(chainJson.segments.length, 1);
     assert.equal(chainJson.segments[0].conversationId, convId);
     assert.equal(chainJson.segments[0].status, 'archived');
+    assert.equal(chainJson.segments[0].topic, 'Refactor layout');
+    assert.equal(chainJson.segments[0].turnCount, 1);
+    assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(chainJson.segments[0].dateKey));
+    assert.ok(chainJson.segments[0].chapterTitle.includes('#01'));
+    assert.ok(chainJson.segments[0].transcriptPath.endsWith('transcript.jsonl'));
+    assert.ok(chainJson.chainPath.endsWith(`${convId}.md`));
 
     const navFirst = await runPreInvocationHook({
       stdinPayload: {
@@ -1448,13 +1471,13 @@ test('ls_client archiveConversation: preserves existing tags and appends mention
     },
   });
 
-  await client.archiveConversation('conv-existing');
+  await client.archiveConversation('conv-existing', { title: 'Proj · #01 · 12/29 · Init' });
   await client.archiveConversation('conv-dup');
   await client.archiveConversation('conv-err');
 
   const updates = calls.filter((c) => c.url.endsWith('/UpdateConversation')).map((c) => c.body);
   assert.deepEqual(updates, [
-    { conversationId: 'conv-existing', annotations: { archived: true, tags: ['work', 'important', HIDDEN_MENTION_TAG] } },
+    { conversationId: 'conv-existing', annotations: { archived: true, title: 'Proj · #01 · 12/29 · Init', tags: ['work', 'important', HIDDEN_MENTION_TAG] } },
     { conversationId: 'conv-dup', annotations: { archived: true, tags: ['work', HIDDEN_MENTION_TAG] } },
     { conversationId: 'conv-err', annotations: { archived: true, tags: [HIDDEN_MENTION_TAG] } },
   ]);
@@ -1518,6 +1541,74 @@ test('backfillArchivedMentionTags: hides legacy archived handoffs, respects unar
     const second = await backfillArchivedMentionTags({ pluginDataDir: pluginData, lsClient: mockLs });
     assert.deepEqual(second, { checked: 0, updated: 0 });
     assert.equal(getCalls.length, 5);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('backfillArchivedChapterTitles: renames legacy archived handoffs once and skips unarchived ones', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'dynctx-chapter-backfill-'));
+  const pluginData = join(root, 'pdata');
+  const chainId = '11111111-aaaa-4aaa-8aaa-111111111111';
+  const seg1Id = chainId;
+  const seg2Id = '22222222-aaaa-4aaa-8aaa-222222222222';
+  const unarchivedId = '33333333-aaaa-4aaa-8aaa-333333333333';
+
+  appendSegmentToChain({
+    pluginDataDir: pluginData,
+    chainId,
+    conversationId: seg1Id,
+    title: '动态上下文插件开发',
+    nowIso: '2026-12-27T08:00:00.000Z',
+    entries: [
+      { type: 'USER_INPUT', created_at: '2026-12-27T07:30:00.000Z', content: '<USER_REQUEST>\n实现原地压缩控制开关\n</USER_REQUEST>' },
+    ],
+  });
+  appendSegmentToChain({
+    pluginDataDir: pluginData,
+    chainId,
+    conversationId: seg2Id,
+    title: '动态上下文插件开发（续）',
+    nowIso: '2026-12-28T08:00:00.000Z',
+    entries: [
+      { type: 'USER_INPUT', created_at: '2026-12-28T07:30:00.000Z', content: '<USER_REQUEST>\n排查多账号缓存隔离\n</USER_REQUEST>' },
+    ],
+  });
+
+  clearPendingCleanup(pluginData, 'next-1', { oldConversationId: seg1Id, action: 'archive', chainId, mentionsHidden: true });
+  clearPendingCleanup(pluginData, 'next-2', { oldConversationId: seg2Id, action: 'archive', chainId, mentionsHidden: true });
+  clearPendingCleanup(pluginData, 'next-3', { oldConversationId: unarchivedId, action: 'archive', chainId, mentionsHidden: true });
+
+  const renameCalls = [];
+  const mockLs = {
+    async getConversation(id) {
+      if (id === seg1Id) return { id, annotations: { archived: true, title: '动态上下文插件开发', tags: [HIDDEN_MENTION_TAG] } };
+      if (id === seg2Id) return { id, annotations: { archived: true, title: '动态上下文插件开发（续）', tags: [HIDDEN_MENTION_TAG] } };
+      if (id === unarchivedId) return { id, annotations: { archived: false, title: '动态上下文插件开发（续）', tags: [] } };
+      return null;
+    },
+    async archiveConversation(id, opts) {
+      renameCalls.push({ id, title: opts?.title || '' });
+      return { id };
+    },
+  };
+
+  try {
+    const first = await backfillArchivedChapterTitles({ pluginDataDir: pluginData, lsClient: mockLs });
+    assert.equal(first.checked, 3);
+    assert.equal(first.updated, 2);
+    assert.deepEqual(renameCalls, [
+      { id: seg1Id, title: '动态上下文插件开发 · #01 · 12/27 · 实现原地压缩控制开关' },
+      { id: seg2Id, title: '动态上下文插件开发 · #02 · 12/28 · 排查多账号缓存隔离' },
+    ]);
+
+    const state = loadState(pluginData);
+    assert.equal(state.cleanedUp[seg1Id].chapterRenamed, true);
+    assert.equal(state.cleanedUp[seg2Id].chapterRenamed, true);
+    assert.equal(state.cleanedUp[unarchivedId].chapterRenamed, true);
+
+    const second = await backfillArchivedChapterTitles({ pluginDataDir: pluginData, lsClient: mockLs });
+    assert.deepEqual(second, { checked: 0, updated: 0 });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

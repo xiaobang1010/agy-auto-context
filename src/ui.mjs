@@ -275,11 +275,32 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .hist-toolbar-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .hist-toolbar-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .hist-count {
+    font-size: 11px;
+    color: var(--muted-foreground);
+    font-variant-numeric: tabular-nums;
+  }
+  .hist-search-wrap {
+    position: relative;
   }
   .hist-search {
     width: 100%;
-    padding: 7px 10px;
+    padding: 7px 78px 7px 10px;
     font: inherit;
     font-size: 12px;
     color: var(--foreground);
@@ -287,25 +308,39 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     border: 1px solid var(--border);
     border-radius: 8px;
   }
-  .hist-pills {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .hist-pill {
-    padding: 3px 9px;
-    border-radius: 999px;
-    border: 1px solid var(--border);
-    background: var(--card);
-    color: var(--muted-foreground);
-    font: inherit;
-    font-size: 11px;
-    cursor: pointer;
-  }
-  .hist-pill.active {
+  .hist-search:focus {
+    outline: none;
     border-color: var(--primary);
+  }
+  .hist-match-badge {
+    position: absolute;
+    right: 10px;
+    top: 50%;
+    transform: translateY(-50%);
+    font-size: 11px;
     color: var(--primary);
-    font-weight: 600;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+  }
+  .hist-date-group {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .hist-date-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 2px;
+    font-size: 11px;
+    color: var(--muted-foreground);
+    font-variant-numeric: tabular-nums;
+  }
+  .hist-date-line {
+    flex: 1;
+    height: 1px;
+    background: var(--border);
   }
   .hist-seg {
     background: var(--card);
@@ -318,11 +353,44 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 10px 14px;
-    border-bottom: 1px solid var(--border);
+    padding: 9px 12px;
     font-size: 12px;
+    cursor: pointer;
+    user-select: none;
+    transition: background 120ms ease;
   }
-  .hist-seg-title { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hist-seg-head:hover {
+    background: rgba(127, 127, 140, 0.06);
+  }
+  .hist-seg.open .hist-seg-head {
+    border-bottom: 1px solid var(--border);
+  }
+  .hist-seg-left {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    flex: 1;
+  }
+  .hist-chevron {
+    width: 12px;
+    height: 12px;
+    color: var(--muted-foreground);
+    flex-shrink: 0;
+    transition: transform 140ms ease;
+  }
+  .hist-seg.open .hist-chevron {
+    transform: rotate(90deg);
+  }
+  .hist-num {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--primary);
+    flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
+  }
+  .hist-seg-title { font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .hist-seg-meta { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; font-size: 11px; color: var(--muted-foreground); }
   .hist-tag {
     padding: 1px 7px;
@@ -332,6 +400,21 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     font-size: 10.5px;
   }
   .hist-tag.current { border-color: var(--success); color: var(--success); }
+  .btn-copy-ref {
+    padding: 2px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--background);
+    color: var(--foreground);
+    font: inherit;
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: border-color 120ms ease, color 120ms ease;
+  }
+  .btn-copy-ref:hover { border-color: var(--primary); color: var(--primary); }
+  .btn-copy-ref.copied { border-color: var(--success); color: var(--success); }
   .hist-items { padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; }
   .hist-msg {
     display: flex;
@@ -352,12 +435,6 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
   .hist-body { font-size: 12.5px; line-height: 1.6; word-break: break-word; color: var(--foreground); display: flex; flex-direction: column; gap: 6px; }
   .hist-tools { font-size: 11px; color: var(--muted-foreground); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
   .hist-empty { padding: 18px; text-align: center; font-size: 12px; color: var(--muted-foreground); }
-  .hist-match-badge {
-    margin-left: auto;
-    font-size: 11px;
-    color: var(--primary);
-    font-variant-numeric: tabular-nums;
-  }
   .md-p { margin: 0; }
   .md-h { font-weight: 650; color: var(--foreground); margin-top: 4px; line-height: 1.4; }
   .md-h1 { font-size: 14px; }
@@ -552,12 +629,21 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
 
   <div id="history-view" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
     <div class="hist-toolbar">
-      <button id="btn-history-back" class="btn-subtle" type="button">${initialMsg.historyBack}</button>
-      <span id="hist-heading" class="title">${initialMsg.historyCardTitle}</span>
+      <div class="hist-toolbar-left">
+        <button id="btn-history-back" class="btn-subtle" type="button">${initialMsg.historyBack}</button>
+        <span id="hist-heading" class="title">${initialMsg.historyCardTitle}</span>
+        <span id="hist-count" class="hist-count"></span>
+      </div>
+      <div class="hist-toolbar-right">
+        <button id="btn-hist-sort" class="btn-subtle" type="button">${initialMsg.historySortNewest}</button>
+        <button id="btn-hist-expand" class="btn-subtle" type="button">${initialMsg.historyExpandAll}</button>
+      </div>
     </div>
-    <input id="hist-search" class="hist-search" type="search" placeholder="${initialMsg.historySearchPlaceholder}" />
-    <div id="hist-pills" class="hist-pills"></div>
-    <div id="hist-list" style="display:flex;flex-direction:column;gap:10px;"></div>
+    <div class="hist-search-wrap">
+      <input id="hist-search" class="hist-search" type="search" placeholder="${initialMsg.historySearchPlaceholder}" />
+      <span id="hist-match-badge" class="hist-match-badge hidden"></span>
+    </div>
+    <div id="hist-list" style="display:flex;flex-direction:column;gap:12px;"></div>
   </div>
 </div>
 
@@ -601,7 +687,11 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
   let historyOpen = false;
   let autoOpenedHistory = false;
   let historySegments = [];
-  let historyFilterSeg = 0;
+  let historyChainPath = '';
+  let historySortDesc = true;
+  let historyExpanded = new Set();
+  let historyCopiedId = '';
+  let historyCopyTimer = null;
   let lastChainSummary = { chainId: '', segmentCount: 0, hasHistory: false };
 
   function applyTheme(vars) {
@@ -674,6 +764,8 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     $('btn-history-back').textContent = msg.historyBack;
     $('hist-heading').textContent = msg.historyCardTitle;
     $('hist-search').placeholder = msg.historySearchPlaceholder;
+    $('btn-hist-sort').textContent = historySortDesc ? msg.historySortNewest : msg.historySortOldest;
+    if (historyOpen) renderHistoryView();
     if (lastChainSummary.hasHistory) {
       $('desc-history').textContent = msg.historyCardDesc.replace('{count}', String(lastChainSummary.segmentCount));
     }
@@ -1130,124 +1222,256 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     }
   }
 
+  function copyTextToClipboard(text) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      return navigator.clipboard.writeText(text).catch(() => fallbackCopyText(text));
+    }
+    return Promise.resolve(fallbackCopyText(text));
+  }
+
+  function fallbackCopyText(text) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', 'readonly');
+      ta.style.position = 'fixed';
+      ta.style.top = '-9999px';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    } catch {}
+  }
+
+  function buildSegmentCitation(seg) {
+    const num = String(seg.index || 1).padStart(2, '0');
+    const title = seg.chapterTitle || seg.topic || seg.title || latestMsg.historySegmentLabel.replace('{num}', String(seg.index || 1));
+    const header = latestMsg.historyCopyPromptHeader
+      .replace('{num}', num)
+      .replace('{title}', title);
+    const lines = [header, '- Conversation ID: ' + (seg.conversationId || '')];
+    if (seg.transcriptPath) {
+      lines.push('- Transcript: ' + seg.transcriptPath);
+    } else if (historyChainPath) {
+      lines.push('- History chain: ' + historyChainPath);
+    }
+    return lines.join('\\n');
+  }
+
+  function makeChevronSvg() {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('class', 'hist-chevron');
+    const poly = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+    poly.setAttribute('points', '6 4 10 8 6 12');
+    poly.setAttribute('stroke', 'currentColor');
+    poly.setAttribute('stroke-width', '1.8');
+    poly.setAttribute('stroke-linecap', 'round');
+    poly.setAttribute('stroke-linejoin', 'round');
+    svg.appendChild(poly);
+    return svg;
+  }
+
   function renderHistoryView() {
-    const q = ($('hist-search').value || '').trim().toLowerCase();
-    const pillsEl = $('hist-pills');
-    pillsEl.textContent = '';
+    const qRaw = ($('hist-search').value || '').trim();
+    const q = qRaw.toLowerCase();
+    const countEl = $('hist-count');
+    countEl.textContent = historySegments.length > 0
+      ? latestMsg.historySegmentsCount.replace('{count}', String(historySegments.length))
+      : '';
+    $('btn-hist-sort').textContent = historySortDesc ? latestMsg.historySortNewest : latestMsg.historySortOldest;
 
-    const addPill = (label, segIdx) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'hist-pill' + (historyFilterSeg === segIdx ? ' active' : '');
-      btn.textContent = label;
-      btn.addEventListener('click', () => {
-        historyFilterSeg = segIdx;
-        renderHistoryView();
-      });
-      pillsEl.appendChild(btn);
-    };
+    const ordered = historySegments.slice().sort((a, b) => (historySortDesc ? b.index - a.index : a.index - b.index));
+    const filtered = [];
+    for (const seg of ordered) {
+      const titleHay = ((seg.topic || '') + ' ' + (seg.chapterTitle || '') + ' ' + (seg.title || '')).toLowerCase();
+      const titleHit = Boolean(q && titleHay.includes(q));
+      const allItems = Array.isArray(seg.items) ? seg.items : [];
+      const matchedItems = q
+        ? allItems.filter((it) => (((it.text || '') + ' ' + (it.tools || []).join(' ')).toLowerCase().includes(q)))
+        : allItems;
+      if (q && !titleHit && matchedItems.length === 0) continue;
+      filtered.push({ seg, items: q && matchedItems.length > 0 ? matchedItems : allItems });
+    }
 
-    addPill(latestMsg.historyFilterAll, 0);
-    historySegments.forEach((seg) => {
-      const label = seg.isCurrent
-        ? latestMsg.historyCurrentTag
-        : latestMsg.historySegmentLabel.replace('{num}', String(seg.index));
-      addPill(label, seg.index);
-    });
+    const badge = $('hist-match-badge');
+    if (q) {
+      badge.textContent = latestMsg.historyMatchedSegments.replace('{count}', String(filtered.length));
+      badge.classList.remove('hidden');
+    } else {
+      badge.classList.add('hidden');
+    }
+
+    const allOpen = historySegments.length > 0 && historySegments.every((s) => historyExpanded.has(s.index));
+    $('btn-hist-expand').textContent = allOpen ? latestMsg.historyCollapseAll : latestMsg.historyExpandAll;
 
     const listEl = $('hist-list');
     listEl.textContent = '';
-    let renderedCount = 0;
-    let matchedItems = 0;
 
-    historySegments.forEach((seg) => {
-      if (historyFilterSeg > 0 && seg.index !== historyFilterSeg) return;
-      const items = (seg.items || []).filter((it) => {
-        if (!q) return true;
-        const hay = ((it.text || '') + ' ' + (it.tools || []).join(' ')).toLowerCase();
-        return hay.includes(q);
-      });
-      if (q && items.length === 0) return;
-      renderedCount += 1;
-      matchedItems += items.length;
-
-      const card = document.createElement('div');
-      card.className = 'hist-seg';
-
-      const head = document.createElement('div');
-      head.className = 'hist-seg-head';
-      const titleEl = document.createElement('span');
-      titleEl.className = 'hist-seg-title';
-      const baseLabel = latestMsg.historySegmentLabel.replace('{num}', String(seg.index));
-      titleEl.textContent = seg.title ? (baseLabel + ' · ' + seg.title) : baseLabel;
-
-      const metaEl = document.createElement('span');
-      metaEl.className = 'hist-seg-meta nums';
-      if (seg.contextTokens > 0) {
-        const ctxSpan = document.createElement('span');
-        ctxSpan.textContent = fmtTokens(seg.contextTokens);
-        metaEl.appendChild(ctxSpan);
-      }
-      const tagEl = document.createElement('span');
-      tagEl.className = 'hist-tag' + (seg.isCurrent ? ' current' : '');
-      tagEl.textContent = seg.status === 'current'
-        ? latestMsg.historyCurrentTag
-        : (seg.status === 'archived'
-          ? latestMsg.historyArchivedTag
-          : (seg.status === 'deleted' ? latestMsg.historyDeletedTag : latestMsg.historyKeptTag));
-      metaEl.appendChild(tagEl);
-
-      head.appendChild(titleEl);
-      head.appendChild(metaEl);
-      card.appendChild(head);
-
-      const itemsWrap = document.createElement('div');
-      itemsWrap.className = 'hist-items';
-      items.forEach((it) => {
-        const row = document.createElement('div');
-        row.className = 'hist-msg ' + (it.role === 'user' ? 'user' : 'assistant');
-        const roleEl = document.createElement('div');
-        roleEl.className = 'hist-role' + (it.role === 'user' ? ' user' : '');
-        roleEl.textContent = it.role === 'user'
-          ? latestMsg.historyRoleUser
-          : (it.role === 'assistant' ? latestMsg.historyRoleAssistant : it.role);
-        row.appendChild(roleEl);
-        if (it.tools && it.tools.length > 0) {
-          const toolEl = document.createElement('div');
-          toolEl.className = 'hist-tools';
-          appendHighlightedText(toolEl, it.tools.join(', '), q);
-          row.appendChild(toolEl);
-        }
-        if (it.text) {
-          const bodyEl = document.createElement('div');
-          bodyEl.className = 'hist-body';
-          renderMarkdown(bodyEl, it.text, q);
-          row.appendChild(bodyEl);
-        }
-        itemsWrap.appendChild(row);
-      });
-      card.appendChild(itemsWrap);
-      listEl.appendChild(card);
-    });
-
-    if (q && matchedItems > 0) {
-      const matchBadge = document.createElement('span');
-      matchBadge.className = 'hist-match-badge';
-      matchBadge.textContent = latestMsg.historyMatchCount.replace('{count}', String(matchedItems));
-      pillsEl.appendChild(matchBadge);
-    }
-
-    if (renderedCount === 0) {
+    if (filtered.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'hist-empty';
       empty.textContent = latestMsg.historyEmptySearch;
       listEl.appendChild(empty);
+      return;
+    }
+
+    const groups = [];
+    const groupMap = new Map();
+    for (const entry of filtered) {
+      const key = entry.seg.dateKey || '';
+      if (!groupMap.has(key)) {
+        const g = { dateKey: key, entries: [] };
+        groupMap.set(key, g);
+        groups.push(g);
+      }
+      groupMap.get(key).entries.push(entry);
+    }
+
+    for (const group of groups) {
+      const groupWrap = document.createElement('div');
+      groupWrap.className = 'hist-date-group';
+
+      if (group.dateKey) {
+        const dHead = document.createElement('div');
+        dHead.className = 'hist-date-head';
+        const dLabel = document.createElement('span');
+        dLabel.textContent = group.dateKey;
+        const dLine = document.createElement('span');
+        dLine.className = 'hist-date-line';
+        const dCount = document.createElement('span');
+        dCount.textContent = latestMsg.historySegmentsCount.replace('{count}', String(group.entries.length));
+        dHead.appendChild(dLabel);
+        dHead.appendChild(dLine);
+        dHead.appendChild(dCount);
+        groupWrap.appendChild(dHead);
+      }
+
+      for (const { seg, items } of group.entries) {
+        const isOpen = q ? true : historyExpanded.has(seg.index);
+        const card = document.createElement('div');
+        card.className = 'hist-seg' + (isOpen ? ' open' : '');
+
+        const head = document.createElement('div');
+        head.className = 'hist-seg-head';
+
+        const left = document.createElement('div');
+        left.className = 'hist-seg-left';
+        left.appendChild(makeChevronSvg());
+
+        const numEl = document.createElement('span');
+        numEl.className = 'hist-num';
+        numEl.textContent = '#' + String(seg.index).padStart(2, '0');
+        left.appendChild(numEl);
+
+        const titleEl = document.createElement('span');
+        titleEl.className = 'hist-seg-title';
+        const displayTitle = seg.topic || seg.title || latestMsg.historySegmentLabel.replace('{num}', String(seg.index));
+        if (q) {
+          appendHighlightedText(titleEl, displayTitle, q);
+        } else {
+          titleEl.textContent = displayTitle;
+        }
+        titleEl.title = seg.chapterTitle || displayTitle;
+        left.appendChild(titleEl);
+
+        const metaEl = document.createElement('span');
+        metaEl.className = 'hist-seg-meta nums';
+        const metaParts = [];
+        if (Number(seg.turnCount) > 0) {
+          metaParts.push(latestMsg.historyTurnsCount.replace('{count}', String(seg.turnCount)));
+        }
+        if (seg.contextTokens > 0) {
+          metaParts.push(fmtTokens(seg.contextTokens));
+        }
+        if (metaParts.length > 0) {
+          const statSpan = document.createElement('span');
+          statSpan.textContent = metaParts.join(' · ');
+          metaEl.appendChild(statSpan);
+        }
+
+        const tagEl = document.createElement('span');
+        tagEl.className = 'hist-tag' + (seg.isCurrent ? ' current' : '');
+        tagEl.textContent = seg.status === 'current'
+          ? latestMsg.historyCurrentTag
+          : (seg.status === 'archived'
+            ? latestMsg.historyArchivedTag
+            : (seg.status === 'deleted' ? latestMsg.historyDeletedTag : latestMsg.historyKeptTag));
+        metaEl.appendChild(tagEl);
+
+        if (!seg.isCurrent) {
+          const copyBtn = document.createElement('button');
+          copyBtn.type = 'button';
+          const isCopied = historyCopiedId === seg.conversationId;
+          copyBtn.className = 'btn-copy-ref' + (isCopied ? ' copied' : '');
+          copyBtn.textContent = isCopied ? latestMsg.historyCopied : latestMsg.historyCopyRef;
+          copyBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const citation = buildSegmentCitation(seg);
+            copyTextToClipboard(citation);
+            historyCopiedId = seg.conversationId;
+            if (historyCopyTimer) clearTimeout(historyCopyTimer);
+            renderHistoryView();
+            historyCopyTimer = setTimeout(() => {
+              historyCopiedId = '';
+              if (historyOpen) renderHistoryView();
+            }, 1600);
+          });
+          metaEl.appendChild(copyBtn);
+        }
+
+        head.appendChild(left);
+        head.appendChild(metaEl);
+        head.addEventListener('click', () => {
+          if (q) return;
+          if (historyExpanded.has(seg.index)) {
+            historyExpanded.delete(seg.index);
+          } else {
+            historyExpanded.add(seg.index);
+          }
+          renderHistoryView();
+        });
+        card.appendChild(head);
+
+        if (isOpen) {
+          const itemsWrap = document.createElement('div');
+          itemsWrap.className = 'hist-items';
+          items.forEach((it) => {
+            const row = document.createElement('div');
+            row.className = 'hist-msg ' + (it.role === 'user' ? 'user' : 'assistant');
+            const roleEl = document.createElement('div');
+            roleEl.className = 'hist-role' + (it.role === 'user' ? ' user' : '');
+            roleEl.textContent = it.role === 'user'
+              ? latestMsg.historyRoleUser
+              : (it.role === 'assistant' ? latestMsg.historyRoleAssistant : it.role);
+            row.appendChild(roleEl);
+            if (it.tools && it.tools.length > 0) {
+              const toolEl = document.createElement('div');
+              toolEl.className = 'hist-tools';
+              appendHighlightedText(toolEl, it.tools.join(', '), q);
+              row.appendChild(toolEl);
+            }
+            if (it.text) {
+              const bodyEl = document.createElement('div');
+              bodyEl.className = 'hist-body';
+              renderMarkdown(bodyEl, it.text, q);
+              row.appendChild(bodyEl);
+            }
+            itemsWrap.appendChild(row);
+          });
+          card.appendChild(itemsWrap);
+        }
+        groupWrap.appendChild(card);
+      }
+      listEl.appendChild(groupWrap);
     }
   }
 
   async function openHistoryView() {
     historyOpen = true;
-    historyFilterSeg = 0;
+    historyExpanded = new Set();
     $('main-view').classList.add('hidden');
     $('history-view').classList.remove('hidden');
     const listEl = $('hist-list');
@@ -1266,6 +1490,9 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
       if (res.ok) {
         const data = await res.json();
         historySegments = Array.isArray(data.segments) ? data.segments : [];
+        historyChainPath = typeof data.chainPath === 'string' ? data.chainPath : '';
+        const curSeg = historySegments.find((s) => s.isCurrent) || historySegments[historySegments.length - 1];
+        if (curSeg) historyExpanded.add(curSeg.index);
         renderHistoryView();
       }
     } catch {}
@@ -1279,6 +1506,22 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
   });
   $('hist-search').addEventListener('input', () => {
     if (historyOpen) renderHistoryView();
+  });
+  $('btn-hist-sort').addEventListener('click', () => {
+    historySortDesc = !historySortDesc;
+    if (historyOpen) renderHistoryView();
+  });
+  $('btn-hist-expand').addEventListener('click', () => {
+    if (!historyOpen || historySegments.length === 0) return;
+    const allOpen = historySegments.every((s) => historyExpanded.has(s.index));
+    if (allOpen) {
+      historyExpanded = new Set();
+      const curSeg = historySegments.find((s) => s.isCurrent);
+      if (curSeg) historyExpanded.add(curSeg.index);
+    } else {
+      historyExpanded = new Set(historySegments.map((s) => s.index));
+    }
+    renderHistoryView();
   });
 
   $('sel-old-action').addEventListener('change', () => {

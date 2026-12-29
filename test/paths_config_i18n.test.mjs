@@ -241,6 +241,27 @@ test('i18n: covers all 30 locales with zero emoji, clean product copy, and conve
   assert.ok(navDeleted.includes('sidecar://dynamic-context/bridge/?view=history'));
   assert.equal(navDeleted.includes('file://'), false);
 
+  const longChainSegments = Array.from({ length: 7 }, (_, i) => ({
+    index: i + 1,
+    conversationId: `11111111-2222-3333-4444-55555555550${i + 1}`,
+    title: '动态上下文插件开发（续）',
+    topic: `阶段任务主题${i + 1}`,
+    deleted: false,
+  }));
+  const navCompact = formatHistoryNavMarkdown({
+    locale: 'zh-CN',
+    segments: longChainSegments,
+    totalSegments: 8,
+    oldSessionAction: 'archive',
+  });
+  assert.ok(navCompact.includes('最近分段：'));
+  assert.equal(navCompact.includes('#01 阶段任务主题1'), false);
+  assert.equal(navCompact.includes('#04 阶段任务主题4'), false);
+  assert.ok(navCompact.includes('[#05 阶段任务主题5](conversation://11111111-2222-3333-4444-555555555505)'));
+  assert.ok(navCompact.includes('[#07 阶段任务主题7](conversation://11111111-2222-3333-4444-555555555507)'));
+  assert.ok(navCompact.includes('[查看全部 8 段历史](sidecar://dynamic-context/bridge/?view=history)'));
+  assert.equal(EMOJI_RE.test(navCompact), false);
+
   const jaNotice = formatNoticeMarkdown({
     locale: 'ja',
     triggerType: 'hot',
