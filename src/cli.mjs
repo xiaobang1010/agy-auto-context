@@ -14,6 +14,7 @@ import {
 import { classifyTriggerType } from './policy.mjs';
 import { bridgeInfoPath, executeCompactedHandoff, executePendingCleanup } from './sidecar.mjs';
 import { analyzeEntries, parseTranscriptEntries, resolveEffectiveModel } from './transcript.mjs';
+import { checkForUpdate, installReleaseUpdate } from './updater.mjs';
 
 const CLI_HANDOFF_TIMEOUT_MS = 85000;
 
@@ -48,6 +49,7 @@ export async function runCli({
   fetchImpl = globalThis.fetch,
   lsClientFactory = createConversationClient,
   compactorOptions = {},
+  updaterOptions = {},
 } = {}) {
   const { command, flags } = parseArgs(argv);
   const pluginDataDir = resolvePluginDataDir(env);
@@ -92,6 +94,9 @@ export async function runCli({
     }
     if (Object.prototype.hasOwnProperty.call(flags, 'native-compact')) {
       patch.nativeCompact = parseBoolFlag(flags['native-compact']);
+    }
+    if (Object.prototype.hasOwnProperty.call(flags, 'check-updates')) {
+      patch.checkUpdates = parseBoolFlag(flags['check-updates']);
     }
     if (Object.prototype.hasOwnProperty.call(flags, 'hot-max-k')) {
       patch.hotMaxContextK = Number(flags['hot-max-k']);
@@ -255,6 +260,28 @@ export async function runCli({
       chainPath: result.chainPath,
       summaryMode: result.summaryMode,
     };
+  }
+
+  if (command === 'check-update') {
+    const result = await checkForUpdate({
+      pluginDataDir,
+      fetchImpl,
+      force: true,
+      tag: typeof flags.version === 'string' ? flags.version : '',
+      ...updaterOptions,
+    });
+    return { command: 'check-update', ...result };
+  }
+
+  if (command === 'update') {
+    const result = await installReleaseUpdate({
+      pluginDataDir,
+      targetDir: typeof flags.target === 'string' ? flags.target : '',
+      version: typeof flags.version === 'string' ? flags.version : '',
+      fetchImpl,
+      ...updaterOptions,
+    });
+    return { command: 'update', ...result };
   }
 
   return { ok: false, error: `Unknown command: ${command}` };

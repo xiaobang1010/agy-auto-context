@@ -485,6 +485,30 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     padding: 0 2px;
     border-radius: 3px;
   }
+  .update-dot {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--primary);
+    margin-left: 6px;
+    vertical-align: middle;
+  }
+  .update-link {
+    font-size: 11.5px;
+    color: var(--muted-foreground);
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .update-link:hover { color: var(--primary); text-decoration: underline; }
+  .desc-ok { color: var(--success) !important; }
+  .desc-err { color: var(--error) !important; }
+  .check-row-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
   .hidden { display: none !important; }
   @media (max-width: 400px) {
     .wrap { padding: 16px 12px 28px; }
@@ -622,6 +646,18 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
         <option value="delete">${initialMsg.optOldDelete}</option>
       </select>
     </div>
+
+    <div class="list-row">
+      <div class="row-meta">
+        <div class="row-title"><span id="lbl-check-updates">${initialMsg.checkUpdates}</span><span id="update-dot" class="update-dot hidden"></span></div>
+        <div id="desc-check-updates" class="row-desc"></div>
+      </div>
+      <div class="check-row-controls">
+        <a id="link-update-notes" class="update-link hidden" target="_blank" rel="noopener noreferrer">${initialMsg.updateNotesLink}</a>
+        <button id="btn-install-update" class="btn-subtle hidden" type="button">${initialMsg.updateInstallBtn}</button>
+        <button id="btn-check-update" class="btn-subtle" type="button">${initialMsg.updateCheckBtn}</button>
+      </div>
+    </div>
   </div>
 
   <div id="cfg-err" class="err-msg hidden"></div>
@@ -678,12 +714,18 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
   let lastConfig = {
     enabled: true,
     nativeCompact: true,
+    checkUpdates: true,
     hotMaxContextK: 300,
     coldIdleMinutes: 45,
     coldMinContextK: 100,
     compactionModel: 'same',
     oldSessionAction: 'archive',
   };
+  let lastUpdateInfo = null;
+  let updateInstalling = false;
+  let updateChecking = false;
+  let updateErrorMsg = '';
+  let updateStatusHint = '';
   let historyOpen = false;
   let autoOpenedHistory = false;
   let historySegments = [];
@@ -754,6 +796,9 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     cmSel.options[4].textContent = msg.optModelLocal;
     $('lbl-old-action').textContent = msg.oldSessionAction;
     $('desc-old-action').textContent = msg.oldSessionActionDesc;
+    $('lbl-check-updates').textContent = msg.checkUpdates;
+    $('link-update-notes').textContent = msg.updateNotesLink;
+    renderUpdateRow(lastUpdateInfo);
     const oaSel = $('sel-old-action');
     oaSel.setAttribute('aria-label', msg.oldSessionAction);
     oaSel.options[0].textContent = msg.optOldArchive;
@@ -803,6 +848,61 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     txt.textContent = latestMsg.statusHot;
   }
 
+  function renderUpdateRow(info) {
+    lastUpdateInfo = info || lastUpdateInfo;
+    const dot = $('update-dot');
+    const desc = $('desc-check-updates');
+    const notesLink = $('link-update-notes');
+    const installBtn = $('btn-install-update');
+    const checkBtn = $('btn-check-update');
+
+    desc.classList.remove('desc-ok', 'desc-err');
+
+    if (updateErrorMsg) {
+      desc.textContent = latestMsg.updateFailedPrefix + ' ' + updateErrorMsg;
+      desc.classList.add('desc-err');
+    } else if (lastUpdateInfo && lastUpdateInfo.reloadRequired && lastUpdateInfo.updatedToVersion) {
+      desc.textContent = latestMsg.updateInstalledInline.replace('{version}', String(lastUpdateInfo.updatedToVersion));
+      desc.classList.add('desc-ok');
+    } else if (lastUpdateInfo && lastUpdateInfo.updateAvailable && lastUpdateInfo.latestVersion) {
+      desc.textContent = latestMsg.updateAvailableInline
+        .replace('{current}', String(lastUpdateInfo.currentVersion || '0.0.0'))
+        .replace('{latest}', String(lastUpdateInfo.latestVersion));
+    } else if (updateStatusHint) {
+      desc.textContent = updateStatusHint;
+    } else {
+      const curVer = (lastUpdateInfo && lastUpdateInfo.currentVersion) ? String(lastUpdateInfo.currentVersion) : '1.0.0';
+      desc.textContent = latestMsg.checkUpdatesDesc.replace('{version}', curVer);
+    }
+
+    const hasPendingUpdate = Boolean(
+      lastUpdateInfo
+      && lastUpdateInfo.updateAvailable
+      && lastUpdateInfo.latestVersion
+      && !lastUpdateInfo.reloadRequired
+    );
+
+    dot.classList.toggle('hidden', !hasPendingUpdate);
+    if (hasPendingUpdate && lastUpdateInfo.releaseUrl) {
+      notesLink.href = lastUpdateInfo.releaseUrl;
+      notesLink.classList.remove('hidden');
+    } else {
+      notesLink.classList.add('hidden');
+    }
+
+    if (hasPendingUpdate) {
+      installBtn.classList.remove('hidden');
+      installBtn.disabled = updateInstalling;
+      installBtn.textContent = updateInstalling ? latestMsg.updateInstallingBtn : latestMsg.updateInstallBtn;
+      checkBtn.classList.add('hidden');
+    } else {
+      installBtn.classList.add('hidden');
+      checkBtn.classList.remove('hidden');
+      checkBtn.disabled = updateChecking;
+      checkBtn.textContent = updateChecking ? latestMsg.updateCheckingBtn : latestMsg.updateCheckBtn;
+    }
+  }
+
   function renderState(data) {
     if (!data || typeof data !== 'object') return;
     applyLocale(data.locale || 'en');
@@ -811,6 +911,7 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
 
     $('btn-enabled').setAttribute('aria-checked', cfg.enabled ? 'true' : 'false');
     $('btn-native-compact').setAttribute('aria-checked', cfg.nativeCompact !== false ? 'true' : 'false');
+    if (data.update) renderUpdateRow(data.update);
     const subDisabled = !cfg.enabled;
     $('row-native-compact').classList.toggle('disabled-row', subDisabled);
     $('btn-native-compact').disabled = subDisabled;
@@ -1526,6 +1627,66 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
 
   $('sel-old-action').addEventListener('change', () => {
     pushConfig({ oldSessionAction: $('sel-old-action').value });
+  });
+
+  $('btn-check-update').addEventListener('click', async () => {
+    if (updateChecking) return;
+    updateChecking = true;
+    updateErrorMsg = '';
+    updateStatusHint = '';
+    renderUpdateRow(lastUpdateInfo);
+    try {
+      const res = await fetch('/api/update-check', {
+        method: 'POST',
+        headers: authHeaders(),
+      });
+      const data = await res.json().catch(() => null);
+      if (data) {
+        if (data.ok && !data.updateAvailable && !data.reloadRequired) {
+          updateStatusHint = latestMsg.updateUpToDate.replace('{version}', String(data.currentVersion || '0.0.0'));
+        } else if (!data.ok && data.error) {
+          updateErrorMsg = data.error;
+        }
+        renderUpdateRow(data);
+      }
+    } catch {
+      updateErrorMsg = 'network';
+      renderUpdateRow(lastUpdateInfo);
+    } finally {
+      updateChecking = false;
+      renderUpdateRow(lastUpdateInfo);
+    }
+  });
+
+  $('btn-install-update').addEventListener('click', async () => {
+    if (updateInstalling) return;
+    updateInstalling = true;
+    updateErrorMsg = '';
+    renderUpdateRow(lastUpdateInfo);
+    try {
+      const res = await fetch('/api/update', {
+        method: 'POST',
+        headers: authHeaders(),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data && data.ok) {
+        renderUpdateRow({
+          ...(lastUpdateInfo || {}),
+          updateAvailable: false,
+          reloadRequired: Boolean(data.reloadRequired),
+          updatedToVersion: data.updatedVersion || (lastUpdateInfo && lastUpdateInfo.latestVersion) || '',
+        });
+      } else {
+        updateErrorMsg = (data && data.error) ? data.error : ('HTTP ' + res.status);
+        renderUpdateRow(lastUpdateInfo);
+      }
+    } catch (err) {
+      updateErrorMsg = (err && err.message) ? err.message : 'network';
+      renderUpdateRow(lastUpdateInfo);
+    } finally {
+      updateInstalling = false;
+      renderUpdateRow(lastUpdateInfo);
+    }
   });
 
   document.addEventListener('visibilitychange', () => {

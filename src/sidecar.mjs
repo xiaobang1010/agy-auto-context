@@ -57,6 +57,7 @@ import {
 import { hasPendingSentCompact } from './policy.mjs';
 import { analyzeEntries, analyzeTranscript, parseTranscriptEntries } from './transcript.mjs';
 import { renderAuxPaneHtml } from './ui.mjs';
+import { checkForUpdate, installReleaseUpdate, readCachedUpdateStatus } from './updater.mjs';
 
 const BIND_HOST = '127.0.0.1';
 const MAX_CONFIG_BODY_BYTES = 16 * 1024;
@@ -697,6 +698,7 @@ export function createSidecarServer({
   env = process.env,
   readMetricsFn = null,
   compactorOptions = {},
+  updaterOptions = {},
   desktopCompact = createDesktopCompactDriver(),
   pendingPollIntervalMs = DEFAULT_PENDING_POLL_MS,
 } = {}) {
@@ -705,6 +707,7 @@ export function createSidecarServer({
   const pendingTurnEndCompacts = new Map();
   let pendingWatchTimer = null;
   let pendingFlushInFlight = false;
+  let updateInFlight = false;
 
   function stopPendingWatch() {
     if (pendingWatchTimer) {
@@ -984,11 +987,16 @@ export function createSidecarServer({
       const savings = computeSavingsSummary({ pluginDataDir, env, readMetricsFn });
       const compactingAt = convId ? Number(state.inPlaceCompacting?.[convId]) || 0 : 0;
       const inPlaceCompacting = compactingAt > 0 && (nowMs - compactingAt) < 180000;
+      const update = readCachedUpdateStatus({
+        pluginDataDir,
+        ...(updaterOptions.pluginRoot ? { pluginRoot: updaterOptions.pluginRoot } : {}),
+      });
       sendJson(res, 200, {
         locale,
         config,
         current,
         savings,
+        update,
         chainPath: chainPath && existsSync(chainPath) ? chainPath : '',
         chainSummary,
         nativeCompactSupported: Boolean(desktopCompact?.isSupported?.()),
@@ -1129,6 +1137,48 @@ export function createSidecarServer({
       } catch (err) {
         const status = err.statusCode || (err.code ? 400 : 500);
         sendJson(res, status, { error: err.message, code: err.code || 'ERROR' });
+      }
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/update-check') {
+      if (!safeTokenEqual(uiToken, extractUiToken(req, url))) {
+        sendJson(res, 401, { error: 'unauthorized' });
+        return;
+      }
+      try {
+        const result = await checkForUpdate({
+          pluginDataDir,
+          force: true,
+          ...updaterOptions,
+        });
+        sendJson(res, 200, result);
+      } catch (err) {
+        sendJson(res, 502, { ok: false, error: err?.message || 'update check failed' });
+      }
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/update') {
+      if (!safeTokenEqual(uiToken, extractUiToken(req, url))) {
+        sendJson(res, 401, { error: 'unauthorized' });
+        return;
+      }
+      if (updateInFlight) {
+        sendJson(res, 409, { ok: false, code: 'UPDATE_IN_PROGRESS', error: 'Update already in progress' });
+        return;
+      }
+      updateInFlight = true;
+      try {
+        const result = await installReleaseUpdate({
+          pluginDataDir,
+          ...updaterOptions,
+        });
+        sendJson(res, result.ok ? 200 : 502, result);
+      } catch (err) {
+        sendJson(res, 502, { ok: false, error: err?.message || 'update failed' });
+      } finally {
+        updateInFlight = false;
       }
       return;
     }
@@ -1499,6 +1549,7 @@ export function startSidecar({
   env = process.env,
   readMetricsFn = null,
   compactorOptions = {},
+  updaterOptions = {},
   desktopCompact = createDesktopCompactDriver(),
   pendingPollIntervalMs = DEFAULT_PENDING_POLL_MS,
   registerSignals = true,
@@ -1510,6 +1561,7 @@ export function startSidecar({
     env,
     readMetricsFn,
     compactorOptions,
+    updaterOptions,
     desktopCompact,
     pendingPollIntervalMs,
   });
@@ -1548,6 +1600,13 @@ export function startSidecar({
       backfillArchivedMentionTags({ pluginDataDir, lsClient })
         .then(() => backfillArchivedChapterTitles({ pluginDataDir, lsClient }))
         .catch(() => {});
+
+      const shouldAutoCheck = updaterOptions.autoCheck !== undefined
+        ? Boolean(updaterOptions.autoCheck)
+        : Boolean(registerSignals);
+      if (shouldAutoCheck && loadConfig(pluginDataDir).checkUpdates) {
+        checkForUpdate({ pluginDataDir, force: false, ...updaterOptions }).catch(() => {});
+      }
 
       if (registerSignals) {
         const shutdown = () => {
