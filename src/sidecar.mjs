@@ -43,7 +43,7 @@ import {
   saveDetectedLocale,
   unmarkInternalHelper,
 } from './ledger.mjs';
-import { createConversationClient, HIDDEN_MENTION_TAG } from './ls_client.mjs';
+import { createConversationClient, extractAvailableModels, HIDDEN_MENTION_TAG } from './ls_client.mjs';
 import { sampleQuotaBestEffort } from './quota.mjs';
 import {
   isValidConversationId,
@@ -322,7 +322,7 @@ export async function executeCompactedHandoff({
     });
 
     let handoffMarkdown = '';
-    if (config.compactionModel !== 'local' && entries.length > 0) {
+    if (entries.length > 0) {
       const compacted = await compactConversationWithModel({
         lsClient,
         env,
@@ -708,6 +708,32 @@ export function createSidecarServer({
   let pendingWatchTimer = null;
   let pendingFlushInFlight = false;
   let updateInFlight = false;
+  let modelCache = { accountKey: '', models: [], fetchedAt: 0 };
+
+  async function resolveAvailableModels(accountKey = '') {
+    const now = Date.now();
+    const key = typeof accountKey === 'string' ? accountKey : '';
+    const ttl = modelCache.models.length > 0 ? 60000 : 10000;
+    if (modelCache.fetchedAt > 0 && modelCache.accountKey === key && (now - modelCache.fetchedAt) < ttl) {
+      return modelCache.models;
+    }
+    try {
+      let models = [];
+      if (typeof lsClient?.listAvailableModels === 'function') {
+        const res = await lsClient.listAvailableModels();
+        if (Array.isArray(res)) models = res;
+      } else if (typeof lsClient?.getUserStatus === 'function') {
+        const status = await lsClient.getUserStatus();
+        models = extractAvailableModels(status);
+      }
+      modelCache = { accountKey: key, models, fetchedAt: now };
+      return models;
+    } catch {
+      const keep = modelCache.accountKey === key ? modelCache.models : [];
+      modelCache = { accountKey: key, models: keep, fetchedAt: now };
+      return keep;
+    }
+  }
 
   function stopPendingWatch() {
     if (pendingWatchTimer) {
@@ -991,9 +1017,11 @@ export function createSidecarServer({
         pluginDataDir,
         ...(updaterOptions.pluginRoot ? { pluginRoot: updaterOptions.pluginRoot } : {}),
       });
+      const availableModels = await resolveAvailableModels(account.known ? account.key : '');
       sendJson(res, 200, {
         locale,
         config,
+        availableModels,
         current,
         savings,
         update,

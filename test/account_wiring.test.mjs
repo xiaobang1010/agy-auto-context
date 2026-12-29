@@ -32,7 +32,7 @@ function setup({ nativeCompact = false } = {}) {
     ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:1',
     ANTIGRAVITY_CSRF_TOKEN: 'test-token',
   };
-  saveConfig(pluginData, { nativeCompact, compactionModel: 'local', oldSessionAction: 'keep' });
+  saveConfig(pluginData, { nativeCompact, compactionModel: 'same', oldSessionAction: 'keep' });
   return { root, appData, pluginData, env };
 }
 

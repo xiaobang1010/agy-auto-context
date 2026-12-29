@@ -8,7 +8,19 @@ export const CONFIG_LIMITS = Object.freeze({
   coldMinContextK: { min: 50, max: 2000 },
 });
 
-export const COMPACTION_MODELS = Object.freeze(['same', 'flash', 'pro', 'flash_lite', 'local']);
+const COMPACTION_MODEL_RE = /^[A-Za-z0-9._:/-]{1,128}$/;
+
+export function normalizeCompactionModel(value) {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  const lower = trimmed.toLowerCase();
+  if (lower === 'same') return 'same';
+  if (lower === 'local' || lower === 'auto') return '';
+  if (!COMPACTION_MODEL_RE.test(trimmed)) return '';
+  return trimmed;
+}
+
 export const OLD_SESSION_ACTIONS = Object.freeze(['archive', 'keep', 'delete']);
 
 export const DEFAULT_CONFIG = Object.freeze({
@@ -88,15 +100,15 @@ export function validateConfig(input, { partial = false, base = DEFAULT_CONFIG }
   }
 
   if (Object.prototype.hasOwnProperty.call(input, 'compactionModel')) {
-    const rawModel = typeof input.compactionModel === 'string' ? input.compactionModel.trim().toLowerCase() : '';
-    if (!COMPACTION_MODELS.includes(rawModel)) {
+    const normModel = normalizeCompactionModel(input.compactionModel);
+    if (!normModel) {
       return {
         ok: false,
         code: 'INVALID_COMPACTION_MODEL',
-        error: `compactionModel must be one of: ${COMPACTION_MODELS.join(', ')}`,
+        error: 'compactionModel must be "same" or a valid model ID',
       };
     }
-    merged.compactionModel = rawModel;
+    merged.compactionModel = normModel;
   }
 
   if (Object.prototype.hasOwnProperty.call(input, 'oldSessionAction')) {
@@ -153,8 +165,8 @@ export function loadConfig(pluginDataDir) {
     safe.language = t === 'auto' ? 'auto' : (normalizeLocale(t) || 'auto');
   }
   if (typeof raw.compactionModel === 'string') {
-    const m = raw.compactionModel.trim().toLowerCase();
-    if (COMPACTION_MODELS.includes(m)) safe.compactionModel = m;
+    const m = normalizeCompactionModel(raw.compactionModel);
+    if (m) safe.compactionModel = m;
   }
   if (typeof raw.oldSessionAction === 'string') {
     const a = raw.oldSessionAction.trim().toLowerCase();

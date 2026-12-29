@@ -2,6 +2,52 @@ const CONVERSATION_SERVICE = 'product.v1.ConversationService';
 const LANGUAGE_SERVER_SERVICE = 'exa.language_server_pb.LanguageServerService';
 export const HIDDEN_MENTION_TAG = 'proactive_chat';
 
+export function extractAvailableModels(userStatus) {
+  const cfgData = userStatus?.cascadeModelConfigData;
+  const rawConfigs = Array.isArray(cfgData?.clientModelConfigs) ? cfgData.clientModelConfigs : [];
+  if (rawConfigs.length === 0) return [];
+
+  const byLabel = new Map();
+  const orderedAll = [];
+  for (const item of rawConfigs) {
+    if (!item || typeof item !== 'object' || item.disabled === true) continue;
+    const id = (typeof item.modelId === 'string' && item.modelId.trim())
+      || (typeof item.modelOrAlias?.model === 'string' && item.modelOrAlias.model.trim())
+      || (typeof item.modelOrAlias?.alias === 'string' && item.modelOrAlias.alias.trim())
+      || '';
+    if (!id) continue;
+    const label = (typeof item.label === 'string' && item.label.trim()) || id;
+    const entry = { id, label };
+    if (!byLabel.has(label)) byLabel.set(label, entry);
+    orderedAll.push(entry);
+  }
+
+  const out = [];
+  const seenIds = new Set();
+  const push = (entry) => {
+    if (!entry || seenIds.has(entry.id)) return;
+    seenIds.add(entry.id);
+    out.push(entry);
+  };
+
+  const sorts = Array.isArray(cfgData?.clientModelSorts) ? cfgData.clientModelSorts : [];
+  for (const sort of sorts) {
+    const groups = Array.isArray(sort?.groups) ? sort.groups : [];
+    for (const group of groups) {
+      const labels = Array.isArray(group?.modelLabels) ? group.modelLabels : [];
+      for (const lbl of labels) {
+        if (typeof lbl === 'string' && byLabel.has(lbl)) {
+          push(byLabel.get(lbl));
+        }
+      }
+    }
+  }
+  for (const entry of orderedAll) {
+    push(entry);
+  }
+  return out;
+}
+
 export function createConversationClient({
   lsAddress = process.env.ANTIGRAVITY_LS_ADDRESS || '',
   csrfToken = process.env.ANTIGRAVITY_CSRF_TOKEN || '',
@@ -118,6 +164,10 @@ export function createConversationClient({
     async getUserStatus() {
       const res = await rpc('GetUserStatus', {}, LANGUAGE_SERVER_SERVICE);
       return res?.userStatus || null;
+    },
+    async listAvailableModels() {
+      const status = await this.getUserStatus();
+      return extractAvailableModels(status);
     },
     async retrieveUserQuotaSummary() {
       const res = await rpc('RetrieveUserQuotaSummary', {}, LANGUAGE_SERVER_SERVICE);

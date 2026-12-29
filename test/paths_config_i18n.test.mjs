@@ -85,7 +85,7 @@ test('config: validates ranges, cross-field bounds, and atomic persistence', () 
       enabled: false,
       nativeCompact: false,
       checkUpdates: false,
-      compactionModel: 'pro',
+      compactionModel: 'claude-sonnet-5-5-medium',
       oldSessionAction: 'archive',
     });
     assert.equal(saved.hotMaxContextK, 260);
@@ -94,7 +94,7 @@ test('config: validates ranges, cross-field bounds, and atomic persistence', () 
     assert.equal(saved.enabled, false);
     assert.equal(saved.nativeCompact, false);
     assert.equal(saved.checkUpdates, false);
-    assert.equal(saved.compactionModel, 'pro');
+    assert.equal(saved.compactionModel, 'claude-sonnet-5-5-medium');
     assert.equal(saved.oldSessionAction, 'archive');
     assert.deepEqual(loadConfig(dir), saved);
 
@@ -106,9 +106,17 @@ test('config: validates ranges, cross-field bounds, and atomic persistence', () 
     assert.equal(badCheckUpdates.ok, false);
     assert.equal(badCheckUpdates.code, 'INVALID_CHECK_UPDATES');
 
-    const badModel = validateConfig({ compactionModel: 'invalid-model' }, { partial: true });
+    const localModel = validateConfig({ compactionModel: 'local' }, { partial: true });
+    assert.equal(localModel.ok, false);
+    assert.equal(localModel.code, 'INVALID_COMPACTION_MODEL');
+
+    const badModel = validateConfig({ compactionModel: 'bad model with spaces' }, { partial: true });
     assert.equal(badModel.ok, false);
     assert.equal(badModel.code, 'INVALID_COMPACTION_MODEL');
+
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({ compactionModel: 'local', hotMaxContextK: 300 }), 'utf-8');
+    assert.equal(loadConfig(dir).compactionModel, 'same');
+    saveConfig(dir, saved);
 
     const badAction = validateConfig({ oldSessionAction: 'purge' }, { partial: true });
     assert.equal(badAction.ok, false);

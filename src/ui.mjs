@@ -237,7 +237,8 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     border-radius: 7px;
   }
   .sel-input {
-    min-width: 132px;
+    min-width: 150px;
+    max-width: 220px;
     padding: 5px 8px;
     font: inherit;
     font-size: 12px;
@@ -628,10 +629,6 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
       </div>
       <select id="sel-compaction-model" class="sel-input" aria-label="${initialMsg.compactionModel}">
         <option value="same">${initialMsg.optModelSame}</option>
-        <option value="flash">${initialMsg.optModelFlash}</option>
-        <option value="pro">${initialMsg.optModelPro}</option>
-        <option value="flash_lite">${initialMsg.optModelFlashLite}</option>
-        <option value="local">${initialMsg.optModelLocal}</option>
       </select>
     </div>
 
@@ -722,6 +719,8 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     oldSessionAction: 'archive',
   };
   let lastUpdateInfo = null;
+  let lastAvailableModels = [];
+  let lastCompactionOptionsSig = '';
   let updateInstalling = false;
   let updateChecking = false;
   let updateErrorMsg = '';
@@ -789,11 +788,7 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     $('desc-compaction-model').textContent = msg.compactionModelDesc;
     const cmSel = $('sel-compaction-model');
     cmSel.setAttribute('aria-label', msg.compactionModel);
-    cmSel.options[0].textContent = msg.optModelSame;
-    cmSel.options[1].textContent = msg.optModelFlash;
-    cmSel.options[2].textContent = msg.optModelPro;
-    cmSel.options[3].textContent = msg.optModelFlashLite;
-    cmSel.options[4].textContent = msg.optModelLocal;
+    renderCompactionModelOptions(lastAvailableModels, lastConfig.compactionModel || 'same');
     $('lbl-old-action').textContent = msg.oldSessionAction;
     $('desc-old-action').textContent = msg.oldSessionActionDesc;
     $('lbl-check-updates').textContent = msg.checkUpdates;
@@ -903,11 +898,46 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     }
   }
 
+  function renderCompactionModelOptions(models, selectedValue) {
+    const cmSel = $('sel-compaction-model');
+    const selected = typeof selectedValue === 'string' && selectedValue.trim() ? selectedValue.trim() : 'same';
+    const items = [{ value: 'same', label: latestMsg.optModelSame }];
+    const seen = new Set(['same']);
+    if (Array.isArray(models)) {
+      for (const m of models) {
+        const id = typeof m?.id === 'string' ? m.id.trim() : '';
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        items.push({ value: id, label: (typeof m?.label === 'string' && m.label.trim()) ? m.label.trim() : id });
+      }
+    }
+    if (!seen.has(selected)) {
+      items.push({ value: selected, label: selected });
+    }
+    const sig = items.map((it) => it.value + '\\t' + it.label).join('\\n');
+    if (sig !== lastCompactionOptionsSig) {
+      lastCompactionOptionsSig = sig;
+      cmSel.textContent = '';
+      for (const it of items) {
+        const opt = document.createElement('option');
+        opt.value = it.value;
+        opt.textContent = it.label;
+        cmSel.appendChild(opt);
+      }
+    }
+    if (!editing) {
+      cmSel.value = selected;
+    }
+  }
+
   function renderState(data) {
     if (!data || typeof data !== 'object') return;
-    applyLocale(data.locale || 'en');
+    if (Array.isArray(data.availableModels)) {
+      lastAvailableModels = data.availableModels;
+    }
     const cfg = data.config || lastConfig;
     lastConfig = cfg;
+    applyLocale(data.locale || 'en');
 
     $('btn-enabled').setAttribute('aria-checked', cfg.enabled ? 'true' : 'false');
     $('btn-native-compact').setAttribute('aria-checked', cfg.nativeCompact !== false ? 'true' : 'false');
@@ -916,11 +946,11 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     $('row-native-compact').classList.toggle('disabled-row', subDisabled);
     $('btn-native-compact').disabled = subDisabled;
     $('btn-native-compact').setAttribute('aria-disabled', subDisabled ? 'true' : 'false');
+    renderCompactionModelOptions(lastAvailableModels, cfg.compactionModel || 'same');
     if (!editing) {
       $('in-max').value = String(cfg.hotMaxContextK);
       $('in-idle').value = String(cfg.coldIdleMinutes);
       $('in-min').value = String(cfg.coldMinContextK);
-      $('sel-compaction-model').value = String(cfg.compactionModel || 'same');
       $('sel-old-action').value = String(cfg.oldSessionAction || 'archive');
     }
 
@@ -1592,8 +1622,6 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
         const data = await res.json();
         historySegments = Array.isArray(data.segments) ? data.segments : [];
         historyChainPath = typeof data.chainPath === 'string' ? data.chainPath : '';
-        const curSeg = historySegments.find((s) => s.isCurrent) || historySegments[historySegments.length - 1];
-        if (curSeg) historyExpanded.add(curSeg.index);
         renderHistoryView();
       }
     } catch {}
@@ -1617,8 +1645,6 @@ export function renderAuxPaneHtml({ initialLocale = 'en' } = {}) {
     const allOpen = historySegments.every((s) => historyExpanded.has(s.index));
     if (allOpen) {
       historyExpanded = new Set();
-      const curSeg = historySegments.find((s) => s.isCurrent);
-      if (curSeg) historyExpanded.add(curSeg.index);
     } else {
       historyExpanded = new Set(historySegments.map((s) => s.index));
     }

@@ -28,15 +28,13 @@ const LOCALE_LANGUAGE_NAMES = Object.freeze({
 });
 
 export function resolveCompactionModel({ configuredModel = 'same', conversationModel = '' } = {}) {
-  const norm = typeof configuredModel === 'string' ? configuredModel.trim().toLowerCase() : 'same';
-  if (norm === 'local') return '';
-  if (norm === 'same') {
+  const raw = typeof configuredModel === 'string' ? configuredModel.trim() : '';
+  const norm = raw.toLowerCase();
+  if (!raw || norm === 'same' || norm === 'local' || norm === 'auto') {
     const conv = typeof conversationModel === 'string' ? conversationModel.trim() : '';
     return conv && conv.toLowerCase() !== 'auto' ? conv : 'flash';
   }
-  if (norm === 'pro' || norm === 'flash' || norm === 'flash_lite') return norm;
-  const conv = typeof conversationModel === 'string' ? conversationModel.trim() : '';
-  return conv && conv.toLowerCase() !== 'auto' ? conv : 'flash';
+  return raw;
 }
 
 export function buildCompactionPrompt({
