@@ -40,6 +40,7 @@ import {
   unmarkInternalHelper,
 } from './ledger.mjs';
 import { createConversationClient } from './ls_client.mjs';
+import { sampleQuotaBestEffort } from './quota.mjs';
 import {
   isValidConversationId,
   readJsonSafe,
@@ -826,9 +827,7 @@ export function createSidecarServer({
           hasHistory: priorSegs.length > 0,
         };
       }
-      const savings = convId
-        ? computeSavingsSummary({ pluginDataDir, conversationId: convId, env, readMetricsFn })
-        : { hasData: false, countedHandoffs: 0, savedTokens: 0, savedPct: 0, quotaMultiplier: 1, totalActual: 0, totalBaseline: 0 };
+      const savings = computeSavingsSummary({ pluginDataDir, env, readMetricsFn });
       const compactingAt = convId ? Number(state.inPlaceCompacting?.[convId]) || 0 : 0;
       const inPlaceCompacting = compactingAt > 0 && (nowMs - compactingAt) < 180000;
       sendJson(res, 200, {
@@ -1220,6 +1219,35 @@ export function createSidecarServer({
       }
       const account = await resolveAccount({ pluginDataDir, env, client: lsClient });
       sendJson(res, 200, account);
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/_internal/quota-sample') {
+      if (!safeTokenEqual(bridgeToken, extractBridgeToken(req))) {
+        sendJson(res, 401, { error: 'unauthorized' });
+        return;
+      }
+      try {
+        const body = await readBodyJson(req, MAX_CONFIG_BODY_BYTES);
+        const account = await resolveAccount({ pluginDataDir, env, client: lsClient });
+        if (!account.known) {
+          sendJson(res, 200, { recorded: false, flushedCount: 0 });
+          return;
+        }
+        const out = await sampleQuotaBestEffort({
+          pluginDataDir,
+          accountKey: account.key,
+          client: lsClient,
+          conversationId: typeof body.conversationId === 'string' ? body.conversationId.trim() : '',
+          model: typeof body.model === 'string' ? body.model.trim() : '',
+          totals: body.totals && typeof body.totals === 'object' ? body.totals : null,
+          modelTotals: body.modelTotals && typeof body.modelTotals === 'object' ? body.modelTotals : null,
+          firstUsageTimestampMs: Number(body.firstUsageTimestampMs) || 0,
+        });
+        sendJson(res, 200, out);
+      } catch {
+        sendJson(res, 200, { recorded: false, flushedCount: 0 });
+      }
       return;
     }
 

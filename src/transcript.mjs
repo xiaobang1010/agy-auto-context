@@ -77,9 +77,12 @@ function toNonNegNumber(val) {
 export function analyzeEntries(entries, { nowMs = Date.now() } = {}) {
   const plannerSteps = [];
   const checkpoints = [];
+  const usageByModel = {};
   let totalInputTokens = 0;
   let totalCacheReadTokens = 0;
   let totalOutputTokens = 0;
+  let firstUsageTimestampMs = 0;
+  let lastPlannerModel = '';
   let latestUserEntry = null;
   let latestUserEntryIdx = -1;
   let checkpointCount = 0;
@@ -87,6 +90,20 @@ export function analyzeEntries(entries, { nowMs = Date.now() } = {}) {
   let lastCheckpointTimestampMs = 0;
   let lastCheckpointEntryIdx = -1;
   let lastPlannerEntryIdx = -1;
+
+  const addUsage = (model, inputTokens, cacheReadTokens, outputTokens, tsMs) => {
+    const key = typeof model === 'string' ? model.trim().toLowerCase() : '';
+    if (!usageByModel[key]) {
+      usageByModel[key] = { input: 0, cacheRead: 0, output: 0, steps: 0 };
+    }
+    usageByModel[key].input += inputTokens;
+    usageByModel[key].cacheRead += cacheReadTokens;
+    usageByModel[key].output += outputTokens;
+    usageByModel[key].steps += 1;
+    if (tsMs > 0 && (firstUsageTimestampMs === 0 || tsMs < firstUsageTimestampMs)) {
+      firstUsageTimestampMs = tsMs;
+    }
+  };
 
   for (let i = 0; i < entries.length; i += 1) {
     const entry = entries[i];
@@ -99,15 +116,25 @@ export function analyzeEntries(entries, { nowMs = Date.now() } = {}) {
     if (entry.type === 'CHECKPOINT' && entry.status === 'DONE') {
       checkpointCount += 1;
       const cpStepIndex = Number.isFinite(Number(entry.step_index)) ? Number(entry.step_index) : i;
+      const cpTs = parseTimestampMs(entry);
       lastCheckpointStepIndex = cpStepIndex;
-      lastCheckpointTimestampMs = parseTimestampMs(entry) || lastCheckpointTimestampMs;
+      lastCheckpointTimestampMs = cpTs || lastCheckpointTimestampMs;
       lastCheckpointEntryIdx = i;
+      const cpInput = toNonNegNumber(entry.input_tokens);
+      const cpCacheRead = toNonNegNumber(entry.cache_read_tokens);
+      const cpOutput = toNonNegNumber(entry.output_tokens);
+      const cpModel = typeof entry.model === 'string' && entry.model.trim() ? entry.model.trim() : lastPlannerModel;
       checkpoints.push({
         stepIndex: cpStepIndex,
-        inputTokens: toNonNegNumber(entry.input_tokens),
-        cacheReadTokens: toNonNegNumber(entry.cache_read_tokens),
-        outputTokens: toNonNegNumber(entry.output_tokens),
+        timestampMs: cpTs,
+        model: cpModel,
+        inputTokens: cpInput,
+        cacheReadTokens: cpCacheRead,
+        outputTokens: cpOutput,
       });
+      if ((cpInput + cpCacheRead + cpOutput) > 0) {
+        addUsage(cpModel, cpInput, cpCacheRead, cpOutput, cpTs);
+      }
       continue;
     }
     const isPlanner = entry.type === 'PLANNER_RESPONSE' || (entry.source === 'MODEL' && (
@@ -122,14 +149,18 @@ export function analyzeEntries(entries, { nowMs = Date.now() } = {}) {
     const contextTokens = inputTokens + cacheReadTokens;
     if (contextTokens <= 0) continue;
 
+    const stepTs = parseTimestampMs(entry);
+    const stepModel = typeof entry.model === 'string' ? entry.model.trim() : '';
+    if (stepModel) lastPlannerModel = stepModel;
     totalInputTokens += inputTokens;
     totalCacheReadTokens += cacheReadTokens;
     totalOutputTokens += outputTokens;
+    addUsage(stepModel, inputTokens, cacheReadTokens, outputTokens, stepTs);
     lastPlannerEntryIdx = i;
     plannerSteps.push({
       stepIndex: Number.isFinite(Number(entry.step_index)) ? Number(entry.step_index) : plannerSteps.length,
-      timestampMs: parseTimestampMs(entry),
-      model: typeof entry.model === 'string' ? entry.model.trim() : '',
+      timestampMs: stepTs,
+      model: stepModel,
       inputTokens,
       cacheReadTokens,
       outputTokens,
@@ -187,6 +218,8 @@ export function analyzeEntries(entries, { nowMs = Date.now() } = {}) {
     totalInputTokens,
     totalCacheReadTokens,
     totalOutputTokens,
+    usageByModel,
+    firstUsageTimestampMs,
     cacheHitRate,
     latestCacheHitRate,
     latestCacheReset,

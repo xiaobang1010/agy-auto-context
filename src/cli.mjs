@@ -81,9 +81,7 @@ export async function runCli({
         chainPath = candidate;
       }
     }
-    const savings = conversationId && isValidConversationId(conversationId)
-      ? computeSavingsSummary({ pluginDataDir, conversationId, env })
-      : { hasData: false, countedHandoffs: 0, savedTokens: 0, savedPct: 0, quotaMultiplier: 1, totalActual: 0, totalBaseline: 0 };
+    const savings = computeSavingsSummary({ pluginDataDir, env });
     return { ok: true, command: 'status', locale, config, current, chainPath, savings };
   }
 
