@@ -2,7 +2,7 @@ import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { buildCacheScopeKey, resolveAccount, resolveAccountAnchor, resolveScopeModel } from './account.mjs';
-import { readChainSegments } from './chain.mjs';
+import { enrichSegmentMetadata, readChainSegments, stripContinuationTitle } from './chain.mjs';
 import { loadConfig } from './config.mjs';
 import { isNativeCompactSupported } from './desktop_compact.mjs';
 import {
@@ -69,16 +69,24 @@ function maybeBuildHistoryNavOutput({ pluginDataDir, conversationId, invocationN
   });
   const pendingOldId = state?.pendingCleanup?.[conversationId]?.oldConversationId || '';
   const pendingAction = state?.pendingCleanup?.[conversationId]?.action || '';
-  const segments = priorSegments.map((s) => ({
-    conversationId: s.conversationId,
-    title: s.title || '',
-    deleted: state?.cleanedUp?.[s.conversationId]?.action === 'delete'
-      || (pendingOldId === s.conversationId && pendingAction === 'delete')
-      || (!state?.cleanedUp?.[s.conversationId] && !pendingOldId && config.oldSessionAction === 'delete'),
-  }));
+  const fallbackBaseTitle = priorSegments.map((s) => stripContinuationTitle(s?.title || '')).find(Boolean) || '';
+  const segments = priorSegments.map((s, idx) => {
+    const meta = enrichSegmentMetadata(s, idx + 1, fallbackBaseTitle);
+    return {
+      index: idx + 1,
+      conversationId: s.conversationId,
+      title: s.title || '',
+      topic: meta.topic,
+      chapterTitle: meta.chapterTitle,
+      deleted: state?.cleanedUp?.[s.conversationId]?.action === 'delete'
+        || (pendingOldId === s.conversationId && pendingAction === 'delete')
+        || (!state?.cleanedUp?.[s.conversationId] && !pendingOldId && config.oldSessionAction === 'delete'),
+    };
+  });
   const markdown = formatHistoryNavMarkdown({
     locale,
     segments,
+    totalSegments: priorSegments.length + 1,
     oldSessionAction: pendingAction || config.oldSessionAction,
   });
   if (!markdown) return null;

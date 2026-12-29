@@ -56,18 +56,30 @@ const BASE_EN = Object.freeze({
   noActiveSession: 'No active conversation',
   invalidRange: 'Min trigger cannot exceed context limit',
   historyNavPrefix: 'Prior segments:',
+  historyNavRecentPrefix: 'Recent segments:',
   historyNavHeaderArchive: '**{product} · Continued from earlier session** (archived to keep sidebar clean; nothing is lost)',
   historyNavHeaderKeep: '**{product} · Continued from earlier session** (previous session remains in sidebar)',
   historyNavHeaderDelete: '**{product} · Continued from earlier session** (full history saved locally)',
   historyOpenPanelLink: 'Full stitched history',
+  historyOpenPanelCountLink: 'View all {count} segments',
   historySegmentLabel: 'Part {num}',
   historyFileLink: 'View stitched history',
   historyCardTitle: 'Stitched history',
   historyCardDesc: '{count} segments · includes archived history',
   historyViewBtn: 'View →',
   historyBack: '← Back',
-  historySearchPlaceholder: 'Search across segments...',
+  historySearchPlaceholder: 'Search topics, messages, or tools...',
   historyFilterAll: 'All',
+  historySortNewest: 'Newest first',
+  historySortOldest: 'Oldest first',
+  historyExpandAll: 'Expand all',
+  historyCollapseAll: 'Collapse all',
+  historyCopyRef: 'Copy ref',
+  historyCopied: 'Copied',
+  historyTurnsCount: '{count} turns',
+  historySegmentsCount: '{count} segments',
+  historyMatchedSegments: '{count} segments',
+  historyCopyPromptHeader: 'Please refer to prior history segment #{num} ({title}):',
   historyCurrentTag: 'Current',
   historyArchivedTag: 'Archived',
   historyKeptTag: 'Kept',
@@ -133,18 +145,30 @@ const RAW_MESSAGES = {
     noActiveSession: '暂无活跃会话',
     invalidRange: '最小触发不能高于上下文上限',
     historyNavPrefix: '原会话直达：',
+    historyNavRecentPrefix: '最近分段：',
     historyNavHeaderArchive: '**{product} · 已接续前序会话**（原会话已自动归档保留，不占侧边栏）',
     historyNavHeaderKeep: '**{product} · 已接续前序会话**（原会话保留在左侧栏）',
     historyNavHeaderDelete: '**{product} · 已接续前序会话**（原会话完整记录已备份至本地）',
     historyOpenPanelLink: '打开完整拼接历史',
+    historyOpenPanelCountLink: '查看全部 {count} 段历史',
     historySegmentLabel: '第 {num} 段',
     historyFileLink: '查看本地完整历史',
     historyCardTitle: '完整拼接历史',
     historyCardDesc: '共 {count} 段 · 含前序历史记录',
     historyViewBtn: '查看 →',
     historyBack: '← 返回',
-    historySearchPlaceholder: '搜索全部历史分段...',
+    historySearchPlaceholder: '搜索章节主题、对话内容或工具调用...',
     historyFilterAll: '全部',
+    historySortNewest: '最新在前',
+    historySortOldest: '最早在前',
+    historyExpandAll: '全部展开',
+    historyCollapseAll: '全部折叠',
+    historyCopyRef: '复制引用',
+    historyCopied: '已复制',
+    historyTurnsCount: '{count} 轮',
+    historySegmentsCount: '{count} 段',
+    historyMatchedSegments: '命中 {count} 段',
+    historyCopyPromptHeader: '请参考前序历史分段 #{num}（{title}）：',
     historyCurrentTag: '当前段',
     historyArchivedTag: '已归档',
     historyKeptTag: '已保留',
@@ -207,18 +231,30 @@ const RAW_MESSAGES = {
     noActiveSession: '尚無進行中的對話',
     invalidRange: '最小觸發不可高於上下文上限',
     historyNavPrefix: '原對話直達：',
+    historyNavRecentPrefix: '最近分段：',
     historyNavHeaderArchive: '**{product} · 已接續前序對話**（原對話已自動封存保留，不佔側邊欄）',
     historyNavHeaderKeep: '**{product} · 已接續前序對話**（原對話保留在左側欄）',
     historyNavHeaderDelete: '**{product} · 已接續前序對話**（原對話完整紀錄已備份至本機）',
     historyOpenPanelLink: '開啟完整拼接歷史',
+    historyOpenPanelCountLink: '查看全部 {count} 段歷史',
     historySegmentLabel: '第 {num} 段',
     historyFileLink: '查看本機完整歷史',
     historyCardTitle: '完整拼接歷史',
     historyCardDesc: '共 {count} 段 · 含前序歷史紀錄',
     historyViewBtn: '查看 →',
     historyBack: '← 返回',
-    historySearchPlaceholder: '搜尋全部歷史分段...',
+    historySearchPlaceholder: '搜尋章節主題、對話內容或工具呼叫...',
     historyFilterAll: '全部',
+    historySortNewest: '最新在前',
+    historySortOldest: '最早在前',
+    historyExpandAll: '全部展開',
+    historyCollapseAll: '全部摺疊',
+    historyCopyRef: '複製引用',
+    historyCopied: '已複製',
+    historyTurnsCount: '{count} 輪',
+    historySegmentsCount: '{count} 段',
+    historyMatchedSegments: '符合 {count} 段',
+    historyCopyPromptHeader: '請參考前序歷史分段 #{num}（{title}）：',
     historyCurrentTag: '目前段',
     historyArchivedTag: '已封存',
     historyKeptTag: '已保留',
@@ -1268,22 +1304,33 @@ export function formatInPlaceCompletedNoticeMarkdown({ locale, triggerType, cont
   return formatAlertBlock('NOTE', [text]);
 }
 
-export function formatHistoryNavMarkdown({ locale, segments = [], oldSessionAction = 'archive' }) {
+export function formatHistoryNavMarkdown({ locale, segments = [], totalSegments = 0, oldSessionAction = 'archive' }) {
   const msg = getMessages(locale);
   if (!Array.isArray(segments) || segments.length === 0) return '';
-  const segLinks = [];
+  const allLinks = [];
   let allDeleted = true;
   segments.forEach((seg, idx) => {
-    const label = formatTemplate(msg.historySegmentLabel, { num: idx + 1 });
-    const rawTitle = typeof seg.title === 'string' ? seg.title.replace(/\s+/g, ' ').trim() : '';
-    const shortTitle = rawTitle.length > 28 ? `${rawTitle.slice(0, 28).trim()}...` : rawTitle;
-    const text = shortTitle ? `${label} · ${shortTitle}` : label;
+    const segNum = Number(seg?.index) > 0 ? Math.floor(Number(seg.index)) : (idx + 1);
+    const topic = typeof seg?.topic === 'string' ? seg.topic.replace(/\s+/g, ' ').trim() : '';
+    let text = '';
+    if (topic) {
+      const padded = `#${String(segNum).padStart(2, '0')}`;
+      const shortTopic = topic.length > 22 ? `${topic.slice(0, 22).trim()}...` : topic;
+      text = `${padded} ${shortTopic}`;
+    } else {
+      const label = formatTemplate(msg.historySegmentLabel, { num: segNum });
+      const rawTitle = typeof seg.title === 'string' ? seg.title.replace(/\s+/g, ' ').trim() : '';
+      const shortTitle = rawTitle.length > 28 ? `${rawTitle.slice(0, 28).trim()}...` : rawTitle;
+      text = shortTitle ? `${label} · ${shortTitle}` : label;
+    }
     if (!seg.deleted && seg.conversationId) {
       allDeleted = false;
-      segLinks.push(`[${escapeMarkdownLinkText(text)}](conversation://${seg.conversationId})`);
+      allLinks.push(`[${escapeMarkdownLinkText(text)}](conversation://${seg.conversationId})`);
     }
   });
 
+  const isTruncated = segments.length > 5 && allLinks.length > 3;
+  const shownLinks = isTruncated ? allLinks.slice(-3) : allLinks;
   const effectiveMode = allDeleted ? 'delete' : (oldSessionAction === 'keep' ? 'keep' : 'archive');
   const headerTpl = effectiveMode === 'delete'
     ? msg.historyNavHeaderDelete
@@ -1291,10 +1338,15 @@ export function formatHistoryNavMarkdown({ locale, segments = [], oldSessionActi
   const headerLine = formatTemplate(headerTpl, { product: msg.productName });
 
   const actionParts = [];
-  if (segLinks.length > 0) {
-    actionParts.push(`← ${msg.historyNavPrefix} ${segLinks.join(' · ')}`);
+  if (shownLinks.length > 0) {
+    const prefix = isTruncated ? msg.historyNavRecentPrefix : msg.historyNavPrefix;
+    actionParts.push(`← ${prefix} ${shownLinks.join(' · ')}`);
   }
-  actionParts.push(`[${escapeMarkdownLinkText(msg.historyOpenPanelLink)}](sidecar://dynamic-context/bridge/?view=history)`);
+  const resolvedTotal = Math.max(Number(totalSegments) || 0, segments.length);
+  const panelLabel = isTruncated
+    ? formatTemplate(msg.historyOpenPanelCountLink, { count: resolvedTotal })
+    : msg.historyOpenPanelLink;
+  actionParts.push(`[${escapeMarkdownLinkText(panelLabel)}](sidecar://dynamic-context/bridge/?view=history)`);
 
   return formatAlertBlock('NOTE', [headerLine, actionParts.join(' · ')]);
 }

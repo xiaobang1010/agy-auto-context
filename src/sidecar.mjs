@@ -6,9 +6,11 @@ import { buildCacheScopeKey, resolveAccount, resolveAccountIdleMinutes } from '.
 import {
   appendSegmentToChain,
   backupConversationAssets,
+  enrichSegmentMetadata,
   extractTimelineItems,
   readChainSegments,
   readPriorHandoffSummary,
+  stripContinuationTitle,
 } from './chain.mjs';
 import { compactConversationWithModel } from './compactor.mjs';
 import { loadConfig, saveConfig } from './config.mjs';
@@ -29,6 +31,7 @@ import {
   computeSavingsSummary,
   freezeConversationLedgerMetrics,
   loadState,
+  markArchivedChapterRenamed,
   markArchivedMentionsHidden,
   markInPlaceCompactPending,
   markInPlaceCompacting,
@@ -45,6 +48,7 @@ import { sampleQuotaBestEffort } from './quota.mjs';
 import {
   isValidConversationId,
   readJsonSafe,
+  resolveChainAssetsDir,
   resolveChainMarkdownPath,
   resolvePluginDataDir,
   resolveSafeTranscriptPath,
@@ -259,7 +263,7 @@ export async function executeCompactedHandoff({
     : projectIdFallback;
   const environmentId = typeof oldConv?.metadata?.environmentId === 'string' ? oldConv.metadata.environmentId : '';
   const oldTitle = deriveOldTitle(oldConv);
-  const newTitle = formatTitleCont(oldTitle, resolvedLocale);
+  const newTitle = formatTitleCont(stripContinuationTitle(oldTitle) || oldTitle, resolvedLocale);
 
   const safeTxPath = resolveSafeTranscriptPath({
     conversationId: oldConversationId,
@@ -492,13 +496,14 @@ export async function executePendingCleanup({
   });
 
   const txPath = resolveSafeTranscriptPath({ conversationId: oldId, env });
+  let chapterTitle = '';
   if (txPath) {
     const entries = parseTranscriptEntries(txPath);
     if (entries.length > 0) {
       const metrics = analyzeEntries(entries);
       freezeConversationLedgerMetrics(pluginDataDir, oldId, metrics);
       try {
-        appendSegmentToChain({
+        const segInfo = appendSegmentToChain({
           pluginDataDir,
           chainId,
           conversationId: oldId,
@@ -507,7 +512,18 @@ export async function executePendingCleanup({
           preservedAssets: assetBackup.files,
           nowIso: new Date().toISOString(),
         });
+        if (typeof segInfo?.chapterTitle === 'string') {
+          chapterTitle = segInfo.chapterTitle;
+        }
       } catch {}
+    }
+  }
+  if (!chapterTitle) {
+    const segs = readChainSegments(pluginDataDir, chainId);
+    const idx = segs.findIndex((s) => s?.conversationId === oldId);
+    if (idx >= 0) {
+      const fallbackBase = segs.map((s) => stripContinuationTitle(s?.title || '')).find(Boolean) || '';
+      chapterTitle = enrichSegmentMetadata(segs[idx], idx + 1, fallbackBase).chapterTitle;
     }
   }
 
@@ -524,7 +540,11 @@ export async function executePendingCleanup({
     if (typeof lsClient?.archiveConversation !== 'function') {
       return { ok: false, cleaned: false, reason: 'archive_unsupported' };
     }
-    await lsClient.archiveConversation(oldId);
+    if (chapterTitle) {
+      await lsClient.archiveConversation(oldId, { title: chapterTitle });
+    } else {
+      await lsClient.archiveConversation(oldId);
+    }
   }
 
   clearPendingCleanup(pluginDataDir, conversationId, {
@@ -532,9 +552,10 @@ export async function executePendingCleanup({
     action,
     chainId,
     mentionsHidden: action === 'archive',
+    chapterRenamed: action === 'archive' && Boolean(chapterTitle),
   });
 
-  return { ok: true, cleaned: true, oldConversationId: oldId, action, chainId };
+  return { ok: true, cleaned: true, oldConversationId: oldId, action, chainId, chapterTitle };
 }
 
 function isNotFoundError(err) {
@@ -599,6 +620,72 @@ export async function backfillArchivedMentionTags({ pluginDataDir, lsClient } = 
   }
 
   markArchivedMentionsHidden(pluginDataDir, doneIds);
+  return { checked: candidates.length, updated };
+}
+
+export async function backfillArchivedChapterTitles({ pluginDataDir, lsClient } = {}) {
+  if (!pluginDataDir || typeof lsClient?.getConversation !== 'function' || typeof lsClient?.archiveConversation !== 'function') {
+    return { checked: 0, updated: 0 };
+  }
+  const state = loadState(pluginDataDir);
+  const candidates = [];
+  for (const [id, entry] of Object.entries(state.cleanedUp || {})) {
+    if (!isValidConversationId(id)) continue;
+    if (entry?.action === 'archive' && entry?.chapterRenamed !== true) {
+      candidates.push({ id, chainId: entry.chainId || state.chains?.[id]?.chainId || id });
+    }
+  }
+  if (candidates.length === 0) {
+    return { checked: 0, updated: 0 };
+  }
+
+  const chainCache = new Map();
+  const getChain = (chainId) => {
+    if (!chainCache.has(chainId)) {
+      const segs = readChainSegments(pluginDataDir, chainId);
+      const fallbackBase = segs.map((s) => stripContinuationTitle(s?.title || '')).find(Boolean) || '';
+      chainCache.set(chainId, { segs, fallbackBase });
+    }
+    return chainCache.get(chainId);
+  };
+
+  let updated = 0;
+  const doneIds = [];
+  for (const { id, chainId } of candidates) {
+    let conv = null;
+    try {
+      conv = await lsClient.getConversation(id);
+    } catch (err) {
+      if (isNotFoundError(err)) {
+        doneIds.push(id);
+      }
+      continue;
+    }
+    if (!conv || !conv.id) {
+      doneIds.push(id);
+      continue;
+    }
+    if (conv.annotations?.archived === true) {
+      const { segs, fallbackBase } = getChain(chainId);
+      const idx = segs.findIndex((s) => s?.conversationId === id);
+      const convTitle = deriveOldTitle(conv);
+      const seg = idx >= 0 ? segs[idx] : { conversationId: id, title: convTitle, items: [] };
+      const segNum = idx >= 0 ? idx + 1 : (Number(state.chains?.[id]?.segmentIndex) || 1);
+      const meta = enrichSegmentMetadata(seg, segNum, fallbackBase || convTitle);
+      const nextTitle = meta.chapterTitle;
+      if (nextTitle && conv.annotations?.title !== nextTitle) {
+        try {
+          await lsClient.archiveConversation(id, { title: nextTitle });
+          updated += 1;
+        } catch {
+          continue;
+        }
+      }
+    }
+    doneIds.push(id);
+  }
+
+  markArchivedChapterRenamed(pluginDataDir, doneIds);
   return { checked: candidates.length, updated };
 }
 
@@ -944,17 +1031,37 @@ export function createSidecarServer({
           mediaCount: Number(it.mediaCount) || 0,
         }));
 
-      const priorSegments = readChainSegments(pluginDataDir, chainId)
+      const resolveSegTranscript = (segId) => {
+        const assetsDir = resolveChainAssetsDir(pluginDataDir, chainId, segId);
+        if (assetsDir) {
+          const backedUp = join(assetsDir, 'logs', 'transcript.jsonl');
+          if (existsSync(backedUp)) return backedUp.replace(/\\/g, '/');
+        }
+        const live = resolveSafeTranscriptPath({ conversationId: segId, env });
+        return live ? live.replace(/\\/g, '/') : '';
+      };
+
+      const rawChainSegs = readChainSegments(pluginDataDir, chainId);
+      const fallbackBaseTitle = rawChainSegs.map((s) => stripContinuationTitle(s?.title || '')).find(Boolean) || '';
+
+      const priorSegments = rawChainSegs
         .filter((s) => s?.conversationId && s.conversationId !== convId)
         .map((s, idx) => {
           const cleanupAction = state.cleanedUp?.[s.conversationId]?.action || '';
           const status = cleanupAction === 'delete'
             ? 'deleted'
             : (cleanupAction === 'archive' ? 'archived' : 'kept');
+          const meta = enrichSegmentMetadata(s, idx + 1, fallbackBaseTitle);
           return {
             index: idx + 1,
             conversationId: s.conversationId,
             title: s.title || '',
+            topic: meta.topic,
+            chapterTitle: meta.chapterTitle,
+            dateKey: meta.dateKey,
+            shortDate: meta.shortDate,
+            turnCount: meta.turnCount,
+            transcriptPath: resolveSegTranscript(s.conversationId),
             triggerType: s.triggerType || 'cold',
             contextTokens: Number(s.contextTokens) || 0,
             recordedAt: s.recordedAt || '',
@@ -969,20 +1076,44 @@ export function createSidecarServer({
       if (curTxPath) {
         const curEntries = parseTranscriptEntries(curTxPath);
         const curMetrics = analyzeEntries(curEntries);
+        const curTimeline = extractTimelineItems(curEntries);
+        const curMeta = enrichSegmentMetadata(
+          {
+            segmentIndex: segments.length + 1,
+            title: fallbackBaseTitle,
+            recordedAt: new Date().toISOString(),
+            items: curTimeline,
+          },
+          segments.length + 1,
+          fallbackBaseTitle,
+        );
         segments.push({
           index: segments.length + 1,
           conversationId: convId,
-          title: '',
+          title: fallbackBaseTitle,
+          topic: curMeta.topic,
+          chapterTitle: curMeta.chapterTitle,
+          dateKey: curMeta.dateKey,
+          shortDate: curMeta.shortDate,
+          turnCount: curMeta.turnCount,
+          transcriptPath: curTxPath.replace(/\\/g, '/'),
           triggerType: 'current',
           contextTokens: curMetrics.contextTokens,
-          recordedAt: '',
+          recordedAt: curMeta.endedAt || '',
           isCurrent: true,
           status: 'current',
-          items: formatItems(extractTimelineItems(curEntries)),
+          items: formatItems(curTimeline),
         });
       }
 
-      sendJson(res, 200, { ok: true, chainId, segments });
+      const chainMdPath = resolveChainMarkdownPath(pluginDataDir, chainId);
+      sendJson(res, 200, {
+        ok: true,
+        chainId,
+        baseTitle: fallbackBaseTitle,
+        chainPath: chainMdPath && existsSync(chainMdPath) ? chainMdPath.replace(/\\/g, '/') : '',
+        segments,
+      });
       return;
     }
 
@@ -1414,7 +1545,9 @@ export function startSidecar({
         startedAt: Date.now(),
       });
 
-      backfillArchivedMentionTags({ pluginDataDir, lsClient }).catch(() => {});
+      backfillArchivedMentionTags({ pluginDataDir, lsClient })
+        .then(() => backfillArchivedChapterTitles({ pluginDataDir, lsClient }))
+        .catch(() => {});
 
       if (registerSignals) {
         const shutdown = () => {

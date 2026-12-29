@@ -87,9 +87,14 @@ export function createConversationClient({
       });
       return res?.conversation || res;
     },
-    async archiveConversation(conversationId, { hideFromMentions = true } = {}) {
+    async archiveConversation(conversationId, { hideFromMentions = true, title = '' } = {}) {
+      const annotations = { archived: true };
+      const cleanTitle = typeof title === 'string' ? title.trim() : '';
+      if (cleanTitle) {
+        annotations.title = cleanTitle;
+      }
       if (!hideFromMentions) {
-        return this.updateConversationAnnotations(conversationId, { archived: true });
+        return this.updateConversationAnnotations(conversationId, annotations);
       }
       let existingTags = [];
       try {
@@ -98,10 +103,10 @@ export function createConversationClient({
           existingTags = conv.annotations.tags.filter((t) => typeof t === 'string' && t.trim());
         }
       } catch {}
-      const tags = existingTags.includes(HIDDEN_MENTION_TAG)
+      annotations.tags = existingTags.includes(HIDDEN_MENTION_TAG)
         ? existingTags
         : [...existingTags, HIDDEN_MENTION_TAG];
-      return this.updateConversationAnnotations(conversationId, { archived: true, tags });
+      return this.updateConversationAnnotations(conversationId, annotations);
     },
     async deleteConversation(conversationId) {
       return rpc('DeleteConversation', { conversationId });

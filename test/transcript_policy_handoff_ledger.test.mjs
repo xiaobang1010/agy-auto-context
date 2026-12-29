@@ -3,7 +3,16 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { appendSegmentToChain, backupConversationAssets, readChainSegments } from '../src/chain.mjs';
+import {
+  appendSegmentToChain,
+  backupConversationAssets,
+  enrichSegmentMetadata,
+  extractCleanUserRequestText,
+  extractSegmentTopic,
+  formatChapterTitle,
+  readChainSegments,
+  stripContinuationTitle,
+} from '../src/chain.mjs';
 import { compactConversationWithModel } from '../src/compactor.mjs';
 import { DEFAULT_CONFIG } from '../src/config.mjs';
 import {
@@ -1447,4 +1456,49 @@ test('ledger: includes active root pre-trigger ramp-up once and excludes pre-plu
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('chain: extracts chapter topics from handoff prompts and enriches legacy segments cleanly', () => {
+  assert.equal(stripContinuationTitle('动态上下文插件开发（续）'), '动态上下文插件开发');
+  assert.equal(stripContinuationTitle('动态上下文插件开发 · #08 · 12/28 · 额度校准'), '动态上下文插件开发');
+  assert.equal(stripContinuationTitle('Project Alpha (cont.) (cont.)'), 'Project Alpha');
+
+  const handoffPrompt = '@[conversation:"动态上下文插件开发（续）"]\nConversation ID: aaa\nTranscript (compact): C:/x.jsonl\n\n---\n\n我已经合入了。请排查真实周额度倍率为什么偏低';
+  assert.equal(extractCleanUserRequestText(handoffPrompt), '我已经合入了。请排查真实周额度倍率为什么偏低');
+
+  const topic = extractSegmentTopic([
+    { role: 'user', text: '/compact' },
+    { role: 'user', text: '可以' },
+    { role: 'user', text: handoffPrompt },
+  ]);
+  assert.equal(topic, '请排查真实周额度倍率为什么偏低');
+
+  const chapter = formatChapterTitle({
+    baseTitle: '动态上下文插件开发（续）',
+    segmentIndex: 10,
+    dateKey: '2026-12-29',
+    topic,
+  });
+  assert.equal(chapter, '动态上下文插件开发 · #10 · 12/29 · 请排查真实周额度倍率为什么偏低');
+
+  const legacyMeta = enrichSegmentMetadata(
+    {
+      conversationId: 'seg-legacy',
+      title: '达尔文ADE开发（续）',
+      recordedAt: '2026-12-28T06:00:00.000Z',
+      items: [
+        { role: 'user', timestamp: '2026-12-28T05:30:00.000Z', text: '嗯嗯可以，帮我设计宿主路由和权限边界' },
+        { role: 'assistant', timestamp: '2026-12-28T05:31:00.000Z', text: '好的' },
+        { role: 'user', timestamp: '2026-12-28T05:45:00.000Z', text: '继续' },
+      ],
+    },
+    3,
+    '',
+  );
+  assert.equal(legacyMeta.segmentIndex, 3);
+  assert.equal(legacyMeta.turnCount, 2);
+  assert.equal(legacyMeta.dateKey, '2026-12-28');
+  assert.equal(legacyMeta.shortDate, '12/28');
+  assert.equal(legacyMeta.topic, '帮我设计宿主路由和权限边界');
+  assert.equal(legacyMeta.chapterTitle, '达尔文ADE开发 · #03 · 12/28 · 帮我设计宿主路由和权限边界');
 });
