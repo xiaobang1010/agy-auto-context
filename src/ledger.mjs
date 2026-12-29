@@ -504,7 +504,11 @@ export function recordHandoffState(pluginDataDir, {
   return state;
 }
 
-export function clearPendingCleanup(pluginDataDir, newConversationId, { oldConversationId = '', action = '', chainId = '', nowMs = Date.now() } = {}) {
+export function clearPendingCleanup(
+  pluginDataDir,
+  newConversationId,
+  { oldConversationId = '', action = '', chainId = '', mentionsHidden = false, nowMs = Date.now() } = {},
+) {
   const state = loadState(pluginDataDir);
   if (newConversationId && Object.prototype.hasOwnProperty.call(state.pendingCleanup, newConversationId)) {
     delete state.pendingCleanup[newConversationId];
@@ -514,9 +518,31 @@ export function clearPendingCleanup(pluginDataDir, newConversationId, { oldConve
       action,
       chainId,
       cleanedAt: nowMs,
+      ...(action === 'archive' && mentionsHidden ? { mentionsHidden: true } : {}),
     };
   }
   writeJsonAtomic(statePath(pluginDataDir), state);
+  return state;
+}
+
+export function markArchivedMentionsHidden(pluginDataDir, conversationIds = []) {
+  if (!Array.isArray(conversationIds) || conversationIds.length === 0) return loadState(pluginDataDir);
+  const state = loadState(pluginDataDir);
+  let dirty = false;
+  for (const id of conversationIds) {
+    if (!id) continue;
+    if (state.cleanedUp[id] && state.cleanedUp[id].mentionsHidden !== true) {
+      state.cleanedUp[id] = { ...state.cleanedUp[id], mentionsHidden: true };
+      dirty = true;
+    }
+    if (state.handedOff[id] && state.handedOff[id].mentionsHidden !== true) {
+      state.handedOff[id] = { ...state.handedOff[id], mentionsHidden: true };
+      dirty = true;
+    }
+  }
+  if (dirty) {
+    writeJsonAtomic(statePath(pluginDataDir), state);
+  }
   return state;
 }
 

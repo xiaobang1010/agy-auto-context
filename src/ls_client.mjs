@@ -1,5 +1,6 @@
 const CONVERSATION_SERVICE = 'product.v1.ConversationService';
 const LANGUAGE_SERVER_SERVICE = 'exa.language_server_pb.LanguageServerService';
+export const HIDDEN_MENTION_TAG = 'proactive_chat';
 
 export function createConversationClient({
   lsAddress = process.env.ANTIGRAVITY_LS_ADDRESS || '',
@@ -33,7 +34,10 @@ export function createConversationClient({
     }
     if (!res.ok) {
       const msg = json?.message || json?.error || `HTTP ${res.status}`;
-      throw new Error(`${service}/${method} failed: ${msg}`);
+      const err = new Error(`${service}/${method} failed: ${msg}`);
+      err.status = res.status;
+      err.code = typeof json?.code === 'string' ? json.code : '';
+      throw err;
     }
     return json;
   }
@@ -83,8 +87,21 @@ export function createConversationClient({
       });
       return res?.conversation || res;
     },
-    async archiveConversation(conversationId) {
-      return this.updateConversationAnnotations(conversationId, { archived: true });
+    async archiveConversation(conversationId, { hideFromMentions = true } = {}) {
+      if (!hideFromMentions) {
+        return this.updateConversationAnnotations(conversationId, { archived: true });
+      }
+      let existingTags = [];
+      try {
+        const conv = await this.getConversation(conversationId);
+        if (Array.isArray(conv?.annotations?.tags)) {
+          existingTags = conv.annotations.tags.filter((t) => typeof t === 'string' && t.trim());
+        }
+      } catch {}
+      const tags = existingTags.includes(HIDDEN_MENTION_TAG)
+        ? existingTags
+        : [...existingTags, HIDDEN_MENTION_TAG];
+      return this.updateConversationAnnotations(conversationId, { archived: true, tags });
     },
     async deleteConversation(conversationId) {
       return rpc('DeleteConversation', { conversationId });

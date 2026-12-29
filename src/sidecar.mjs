@@ -29,6 +29,7 @@ import {
   computeSavingsSummary,
   freezeConversationLedgerMetrics,
   loadState,
+  markArchivedMentionsHidden,
   markInPlaceCompactPending,
   markInPlaceCompacting,
   markInternalHelper,
@@ -39,7 +40,7 @@ import {
   saveDetectedLocale,
   unmarkInternalHelper,
 } from './ledger.mjs';
-import { createConversationClient } from './ls_client.mjs';
+import { createConversationClient, HIDDEN_MENTION_TAG } from './ls_client.mjs';
 import { sampleQuotaBestEffort } from './quota.mjs';
 import {
   isValidConversationId,
@@ -530,9 +531,75 @@ export async function executePendingCleanup({
     oldConversationId: oldId,
     action,
     chainId,
+    mentionsHidden: action === 'archive',
   });
 
   return { ok: true, cleaned: true, oldConversationId: oldId, action, chainId };
+}
+
+function isNotFoundError(err) {
+  if (!err) return false;
+  if (Number(err.status) === 404) return true;
+  if (typeof err.code === 'string' && err.code.toLowerCase() === 'not_found') return true;
+  return /not[_ ]?found/i.test(String(err.message || ''));
+}
+
+export async function backfillArchivedMentionTags({ pluginDataDir, lsClient } = {}) {
+  if (!pluginDataDir || typeof lsClient?.getConversation !== 'function' || typeof lsClient?.archiveConversation !== 'function') {
+    return { checked: 0, updated: 0 };
+  }
+  const state = loadState(pluginDataDir);
+  const candidates = [];
+  const seen = new Set();
+  for (const [id, entry] of Object.entries(state.cleanedUp || {})) {
+    if (!isValidConversationId(id) || seen.has(id)) continue;
+    if (entry?.action === 'archive' && entry?.mentionsHidden !== true) {
+      seen.add(id);
+      candidates.push(id);
+    }
+  }
+  for (const [id, entry] of Object.entries(state.handedOff || {})) {
+    if (!isValidConversationId(id) || seen.has(id)) continue;
+    if (state.cleanedUp?.[id] || entry?.mentionsHidden === true) continue;
+    seen.add(id);
+    candidates.push(id);
+  }
+  if (candidates.length === 0) {
+    return { checked: 0, updated: 0 };
+  }
+
+  let updated = 0;
+  const doneIds = [];
+  for (const id of candidates) {
+    let conv = null;
+    try {
+      conv = await lsClient.getConversation(id);
+    } catch (err) {
+      if (isNotFoundError(err)) {
+        doneIds.push(id);
+      }
+      continue;
+    }
+    if (!conv || !conv.id) {
+      doneIds.push(id);
+      continue;
+    }
+    if (conv.annotations?.archived === true) {
+      const tags = Array.isArray(conv.annotations?.tags) ? conv.annotations.tags : [];
+      if (!tags.includes(HIDDEN_MENTION_TAG)) {
+        try {
+          await lsClient.archiveConversation(id);
+          updated += 1;
+        } catch {
+          continue;
+        }
+      }
+    }
+    doneIds.push(id);
+  }
+
+  markArchivedMentionsHidden(pluginDataDir, doneIds);
+  return { checked: candidates.length, updated };
 }
 
 export function createSidecarServer({
@@ -1346,6 +1413,8 @@ export function startSidecar({
         pid: process.pid,
         startedAt: Date.now(),
       });
+
+      backfillArchivedMentionTags({ pluginDataDir, lsClient }).catch(() => {});
 
       if (registerSignals) {
         const shutdown = () => {

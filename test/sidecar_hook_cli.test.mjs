@@ -7,9 +7,10 @@ import { runCli } from '../src/cli.mjs';
 import { loadConfig, saveConfig } from '../src/config.mjs';
 import { launchNativeCompact } from '../src/desktop_compact.mjs';
 import { runPreInvocationHook } from '../src/hook.mjs';
-import { appendLedgerEntry, loadState } from '../src/ledger.mjs';
+import { appendLedgerEntry, clearPendingCleanup, loadState, recordHandoffState } from '../src/ledger.mjs';
+import { createConversationClient, HIDDEN_MENTION_TAG } from '../src/ls_client.mjs';
 import { runPostInvocationHook } from '../src/post_hook.mjs';
-import { bridgeInfoPath, hasActiveDescendantConversation, startSidecar } from '../src/sidecar.mjs';
+import { backfillArchivedMentionTags, bridgeInfoPath, hasActiveDescendantConversation, startSidecar } from '../src/sidecar.mjs';
 import { runStopHook } from '../src/stop_hook.mjs';
 
 const EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
@@ -209,6 +210,7 @@ test('sidecar: enforces dual-token auth, SafeContentFrame HTML, locale sync, and
     assert.deepEqual(deleteCalls, ['99999999-9999-9999-9999-999999999999']);
     assert.equal(existsSync(handoffData.chainPath), true);
     assert.equal(loadState(pluginData).pendingCleanup['22222222-2222-2222-2222-222222222222'], undefined);
+    assert.equal(loadState(pluginData).cleanedUp[convId]?.mentionsHidden, true);
 
     assert.equal((await fetch(`${base}/api/chain?conversationId=22222222-2222-2222-2222-222222222222`)).status, 401);
     const chainRes = await fetch(`${base}/api/chain?conversationId=22222222-2222-2222-2222-222222222222`, {
@@ -1417,6 +1419,106 @@ test('sidecar: /api/state aggregates savings and weekly multiplier across all us
     assert.equal(dataA.savings.totalBaseline, dataNoConv.savings.totalBaseline);
   } finally {
     await handle.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('ls_client archiveConversation: preserves existing tags and appends mention-hiding tag', async () => {
+  const calls = [];
+  const client = createConversationClient({
+    lsAddress: '127.0.0.1:9999',
+    csrfToken: 'tok-test',
+    fetchImpl: async (url, init) => {
+      const body = JSON.parse(init.body);
+      calls.push({ url, body });
+      if (url.endsWith('/GetConversation')) {
+        if (body.conversationId === 'conv-existing') {
+          return new Response(JSON.stringify({
+            conversation: { id: 'conv-existing', annotations: { tags: ['work', 'important'] } },
+          }), { status: 200 });
+        }
+        if (body.conversationId === 'conv-dup') {
+          return new Response(JSON.stringify({
+            conversation: { id: 'conv-dup', annotations: { tags: ['work', HIDDEN_MENTION_TAG] } },
+          }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ message: 'temporary failure' }), { status: 500 });
+      }
+      return new Response(JSON.stringify({ conversation: { id: body.conversationId } }), { status: 200 });
+    },
+  });
+
+  await client.archiveConversation('conv-existing');
+  await client.archiveConversation('conv-dup');
+  await client.archiveConversation('conv-err');
+
+  const updates = calls.filter((c) => c.url.endsWith('/UpdateConversation')).map((c) => c.body);
+  assert.deepEqual(updates, [
+    { conversationId: 'conv-existing', annotations: { archived: true, tags: ['work', 'important', HIDDEN_MENTION_TAG] } },
+    { conversationId: 'conv-dup', annotations: { archived: true, tags: ['work', HIDDEN_MENTION_TAG] } },
+    { conversationId: 'conv-err', annotations: { archived: true, tags: [HIDDEN_MENTION_TAG] } },
+  ]);
+});
+
+test('backfillArchivedMentionTags: hides legacy archived handoffs, respects unarchived ones, and is idempotent', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'dynctx-backfill-'));
+  const pluginData = join(root, 'pdata');
+  const archivedId = 'aaaaaaaa-1111-4111-8111-111111111111';
+  const legacyHandedOffId = 'bbbbbbbb-2222-4222-8222-222222222222';
+  const unarchivedId = 'cccccccc-3333-4333-8333-333333333333';
+  const deletedId = 'dddddddd-4444-4444-8444-444444444444';
+  const alreadyTaggedId = 'eeeeeeee-5555-4555-8555-555555555555';
+
+  clearPendingCleanup(pluginData, 'new-1', { oldConversationId: archivedId, action: 'archive', chainId: archivedId });
+  clearPendingCleanup(pluginData, 'new-2', { oldConversationId: unarchivedId, action: 'archive', chainId: unarchivedId });
+  clearPendingCleanup(pluginData, 'new-3', { oldConversationId: deletedId, action: 'archive', chainId: deletedId });
+  clearPendingCleanup(pluginData, 'new-4', { oldConversationId: alreadyTaggedId, action: 'archive', chainId: alreadyTaggedId });
+  recordHandoffState(pluginData, {
+    oldConversationId: legacyHandedOffId,
+    newConversationId: 'ffffffff-6666-4666-8666-666666666666',
+    oldSessionAction: 'keep',
+  });
+
+  const archivedCalls = [];
+  const getCalls = [];
+  const mockLs = {
+    async getConversation(id) {
+      getCalls.push(id);
+      if (id === archivedId) return { id, annotations: { archived: true, tags: ['user-tag'] } };
+      if (id === legacyHandedOffId) return { id, annotations: { archived: true, tags: [] } };
+      if (id === unarchivedId) return { id, annotations: { archived: false, tags: [] } };
+      if (id === alreadyTaggedId) return { id, annotations: { archived: true, tags: [HIDDEN_MENTION_TAG] } };
+      if (id === deletedId) {
+        const err = new Error('not_found');
+        err.status = 404;
+        err.code = 'not_found';
+        throw err;
+      }
+      return null;
+    },
+    async archiveConversation(id) {
+      archivedCalls.push(id);
+      return { id };
+    },
+  };
+
+  try {
+    const first = await backfillArchivedMentionTags({ pluginDataDir: pluginData, lsClient: mockLs });
+    assert.equal(first.checked, 5);
+    assert.equal(first.updated, 2);
+    assert.deepEqual(archivedCalls, [archivedId, legacyHandedOffId]);
+
+    const state = loadState(pluginData);
+    assert.equal(state.cleanedUp[archivedId].mentionsHidden, true);
+    assert.equal(state.cleanedUp[unarchivedId].mentionsHidden, true);
+    assert.equal(state.cleanedUp[deletedId].mentionsHidden, true);
+    assert.equal(state.cleanedUp[alreadyTaggedId].mentionsHidden, true);
+    assert.equal(state.handedOff[legacyHandedOffId].mentionsHidden, true);
+
+    const second = await backfillArchivedMentionTags({ pluginDataDir: pluginData, lsClient: mockLs });
+    assert.deepEqual(second, { checked: 0, updated: 0 });
+    assert.equal(getCalls.length, 5);
+  } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
